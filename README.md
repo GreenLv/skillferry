@@ -5,247 +5,138 @@
 [![PyPI](https://img.shields.io/pypi/v/skillferry)](https://pypi.org/project/skillferry/)
 [![License](https://img.shields.io/github/license/GreenLv/skillferry)](LICENSE)
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) | [Changelog](CHANGELOG.md)
 
-**Your agent workflow, portable across tools and machines.**
+Move skills, global instructions, and non-secret MCP templates between Codex, Claude Code, and DeepSeek Harness. skillferry keeps them in one Git-friendly workspace, shows what each target can load, and never copies credentials.
 
-skillferry turns one versioned, Git-friendly workspace — skills, global
-instructions, and non-secret MCP connection templates — into the native
-configurations of Codex, Claude Code, and DeepSeek Harness, on macOS,
-Windows, and Linux. It never copies credentials or runtime state, and it
-tells you honestly, per asset, how portable that asset is.
+The latest published version is `0.1.0` on GitHub and PyPI.
 
-> Sync capabilities, not credentials. · Write skills once. Run them across
-> agents. · Your agent capabilities should not be locked inside one client.
+## Install and try it
 
-> Release status: `0.1.0` is the latest published release on GitHub and PyPI.
-> Native macOS and Windows acceptance are recorded independently; the CI
-> matrix is a separate automated gate. See the
-> [release acceptance record](docs/acceptance/release-0.1.0.md),
-> [compatibility matrix](docs/AGENT_MATRIX.md), and
-> [changelog](CHANGELOG.md).
-
-## Start here
-
-| If you want to... | Read... |
-| --- | --- |
-| understand the problem and value | [Why skillferry exists](#why-skillferry-exists) and [Core promises](#core-promises) |
-| see the workflow at a glance | [30-second demo](#30-second-demo) |
-| install and try it | [Quick start](#quick-start) |
-| inspect portability and loss boundaries | [Compatibility matrix](#compatibility-matrix) and [PORTABILITY_CONTRACT](docs/PORTABILITY_CONTRACT.md) |
-| review security and ownership | [Security boundary](#security-boundary) and [THREAT_MODEL](docs/THREAT_MODEL.md) |
-| inspect release and platform evidence | [Release acceptance](docs/acceptance/release-0.1.0.md) and [acceptance records](docs/README.md) |
-
-## Why skillferry exists
-
-Agent capabilities are easy to accumulate and hard to move safely. Skills live
-in different directories, global instructions use different conventions, MCP
-configuration shapes diverge, and the convenient way to copy a connection often
-copies its credential too.
-
-skillferry keeps four boundaries explicit:
-
-1. The versioned workspace is the source of truth; rendered agent files are
-   outputs.
-2. Each adapter reports what it can actually load, using a portability grade
-   rather than a blanket compatibility claim.
-3. Secret references may cross the workspace boundary, but resolved values stay
-   on the local machine.
-4. The ownership ledger turns local edits and generated changes into visible
-   conflicts instead of silent overwrites.
-
-## Core promises
-
-| Priority | Promise | What it means in practice |
-| --- | --- | --- |
-| 1 | **One workspace, several targets** | `workspace.toml` and declared assets are rendered to Codex, Claude Code, and DSH-specific shapes. |
-| 2 | **Portability is graded** | `native`, `translated`, `degraded`, `manual`, and `unsupported` describe loading behavior and known loss. |
-| 3 | **Secrets never move** | Workspaces contain `secret:env/...` or `secret:file/...` references; only local target config receives a resolved value. |
-| 4 | **Apply is reversible and conflict-aware** | Hashes, backups, redacted views, rollback, and explicit `--resolve` choices protect hand-edited files. |
-| 5 | **The boundary is part of the product** | Sessions, memories, auth state, arbitrary plugins, and unsupported transports remain outside v1 instead of being implied as portable. |
-
-## 30-second demo
-
-```console
-$ skillferry import --from codex --output ~/workspaces/demo   # 1. two skills + one MCP server
-$ export GITHUB_PERSONAL_ACCESS_TOKEN=...                     # 2. token lives on this machine only
-$ skillferry plan --workspace ~/workspaces/demo               # 3. grades for all three agents
-SKILL release-checklist
-  codex   native
-  claude  native
-  dsh     native
-MCP github
-  codex   translated   secret resolved from local env
-  claude  translated   secret resolved from local env
-  dsh     translated   inserted as dsh-mcp-client entries in the profile cordis.patch.yml
-$ skillferry apply --workspace ~/workspaces/demo              # 4. one workspace, three agents
-$ skillferry doctor --workspace ~/workspaces/demo             # 5. zero drift
-$ skillferry export ~/workspaces/public                       # proof: no secrets, ever
-Exported 15 file(s) to ~/workspaces/public
-No secret references were expanded; no secrets were copied.
-```
-
-The five-beat flow — import, secret references, per-target grades, apply,
-secret-free export — is rehearsed in CI by the test suite (see
-`tests/test_plan_apply.py`, `tests/test_importers.py`,
-`tests/test_export_audit.py`). It was also exercised independently on native
-macOS and Windows; the detailed records are
-[macOS](docs/acceptance/macos-native.md) and
-[Windows](docs/acceptance/windows-native.md).
-
-## Before / after
-
-| Before | After |
-| --- | --- |
-| Re-author the same skills, rules, and MCP configs per tool, per machine | One `workspace.toml` + assets, `git pull`, `skillferry apply` |
-| Tokens copied into configs that end up in Git | `secret:env/NAME` references; each machine supplies real values locally |
-| "Sync succeeded" with no idea what was lost in translation | `plan` prints `native / translated / degraded / manual / unsupported` per asset with loss notes |
-| Sync tools silently overwrite hand edits | Per-path hash ledger: local modifications become conflicts (exit 3), never silent overwrites |
-
-Why this matters to real users: cross-machine skill/config loss is one of the
-most-requested fixes in the official trackers ([claude-code #36693](https://github.com/anthropics/claude-code/issues/36693), [#69231](https://github.com/anthropics/claude-code/issues/69231), [codex #26691](https://github.com/openai/codex/issues/26691)), and the MCP client-configuration split is an open standardization pain point ([SEP-2633](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2633), [MCP IG #2761](https://github.com/modelcontextprotocol/modelcontextprotocol/discussions/2761)).
-
-## Quick start
+Python 3.11 or newer is required.
 
 ```console
 $ pipx install skillferry==0.1.0
-$ skillferry init my-workspace && cd my-workspace
-# add skills/**, edit instructions/global.md and mcp/servers.toml
-$ skillferry plan          # read every grade and conflict first
-$ skillferry apply         # backs up, writes only owned paths
-$ skillferry doctor        # exit 0 = in sync
+$ skillferry init my-workspace
+$ cd my-workspace
 ```
 
-For a floating install, omit the version pin. The published `0.1.0` package is
-the current release and the exact release identity is recorded in
-[docs/acceptance/release-0.1.0.md](docs/acceptance/release-0.1.0.md).
+Add skills under `skills/`, edit `instructions/global.md`, or declare MCP servers in `mcp/servers.toml`. Then review and apply the result:
 
-`plan` and `apply` are dry-run-safe by design: `plan` never writes, and
-`apply` refuses to run when any conflict exists. `doctor` exits `0` in sync,
-`1` error, `2` safe drift, `3` conflict; `plan` and `apply` exit `3` on
-conflicts without writing. Conflicts take a human decision
-(`--resolve <id>=adopt|overwrite|keep-local`).
+```console
+$ skillferry plan
+$ skillferry apply
+$ skillferry doctor
+```
 
-## Compatibility matrix
+`plan` never writes. `apply` stops if it finds a conflict and backs up every file it owns before changing it. `doctor` exits `0` when the rendered targets match the workspace, `2` for safe drift, and `3` for a conflict.
 
-Grades are produced by each adapter from an evidence-backed capability table
-([docs/AGENT_MATRIX.md](docs/AGENT_MATRIX.md)); nothing is labeled `native`
-without a verified loading path.
+## What skillferry moves
+
+- Skill directories, rendered into each target's native Skill location.
+- Global instructions, written as managed marker blocks or target-specific files.
+- MCP stdio templates whose environment values are secret references such as `secret:env/GITHUB_PERSONAL_ACCESS_TOKEN`.
+
+It does not move credentials, sessions, memories, authentication state, arbitrary plugins, caches, or an agent's complete home directory.
+
+## Start from an existing setup
+
+Import the supported parts of a Codex or Claude Code setup into a new workspace:
+
+```console
+$ skillferry import --from codex --output ~/agent-workspace
+$ skillferry plan --workspace ~/agent-workspace
+```
+
+The importer records only assets covered by the workspace schema. Review the generated files and every portability grade before running `apply`.
+
+To create a shareable copy, use:
+
+```console
+$ skillferry export ~/agent-workspace-public
+```
+
+Export scans copied files for credential-shaped content, does not expand secret references, and refuses to write an unsafe result.
+
+## Portability grades
+
+`plan` reports one of these grades for every asset and target:
+
+| Grade | Meaning |
+| --- | --- |
+| `native` | The target loads the asset in its own format with no known loss. |
+| `translated` | skillferry converts the asset and names the transformation. |
+| `degraded` | The asset works with a stated limitation or incomplete verification. |
+| `manual` | skillferry prints instructions instead of writing the target. |
+| `unsupported` | The adapter does not apply the asset. |
+
+These grades describe loading behavior, not feature equivalence between agent products. The full rules are in the [portability contract](docs/PORTABILITY_CONTRACT.md).
+
+## Supported targets
 
 | Asset | Codex | Claude Code | DeepSeek Harness |
 | --- | --- | --- | --- |
-| Skills (SKILL.md dirs) | `native` — `~/.agents/skills/` | `native` — `~/.claude/skills/` ([docs](https://code.claude.com/docs/en/skills)) | `native` — `~/.agents/skills/` |
-| Global rules | `native` — marker blocks in `~/.codex/AGENTS.md` | `translated` — marker blocks in `~/.claude/CLAUDE.md` | `native` — marker blocks in `$DSH_HOME/AGENTS.md` |
-| MCP (stdio) | `translated` — `[mcp_servers.<name>]` in `~/.codex/config.toml`; secrets resolved from local env | `translated` — user-level `~/.claude.json` `mcpServers` ([docs](https://code.claude.com/docs/en/mcp)) | `translated` — `dsh-mcp-client` entries in the profile `cordis.patch.yml` |
-| MCP (http/sse) | `manual` (per-target instructions printed) | `manual` | `manual` |
-| Extensions/plugins | `manual` — declared expected state, never auto-installed | `manual` | `manual` |
+| Skills | `native` | `native` | `native` |
+| Global rules | `native` | `translated` | `native` |
+| MCP stdio | `translated` | `translated` | `translated` |
+| MCP HTTP/SSE | `manual` | `manual` | `manual` |
+| Extensions/plugins | `manual` | `manual` | `manual` |
 
-### What the grades mean
+The exact target paths, loading evidence, and known losses are maintained in the [agent matrix](docs/AGENT_MATRIX.md).
 
-`plan` grades are a promise about *loading*: `native` loads in the target's
-own format with nothing lost; `translated` works after a transformation the
-notes name; `degraded` works with known limits or unverified behavior;
-`manual` prints instructions instead of writing; `unsupported` does not
-apply. The full contract — merge order, conflicts, and exit codes — is in
-[docs/PORTABILITY_CONTRACT.md](docs/PORTABILITY_CONTRACT.md).
+## Secrets, local edits, and rollback
 
-## Security boundary
+- Workspace MCP values must use `secret:env/...` or `secret:file/...` references. Resolved values are written only to the local target config.
+- A per-path hash ledger distinguishes generated changes from hand edits. Conflicts require `--resolve <id>=adopt|overwrite|keep-local`; they are never overwritten silently.
+- Backups stay local with mode `0600`. Redacted copies are also produced for inspection, and a failed multi-target apply rolls back the targets already changed.
+- `[protect]` declarations keep authentication, sessions, databases, caches, and other named paths outside workspace ownership.
 
-The security model is architecture, not documentation. See
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md); machine-verifiable highlights:
-
-- The workspace schema **rejects literal secrets**: MCP `env` values must be
-  `secret:env/NAME` or `secret:file/PATH` references (`src/skillferry/workspace.py`,
-  negative tests in `tests/test_workspace.py`).
-- The shareable export (`skillferry export <destination>`) scans every copied
-  file and refuses to export on any credential-shaped content; it never
-  expands a reference (`src/skillferry/secrets.py`,
-  `tests/test_export_audit.py`).
-- Backups are raw (0600, local-only, for exact rollback) **plus** redacted
-  copies for human inspection (`src/skillferry/io_ops.py`,
-  `test_backups_redact_secrets`).
-- JSON reports and logs contain references, never resolved values
-  (`test_env_secret_lands_only_in_local_config`).
-- `[protect]` declares what a workspace may never manage (auth, sessions,
-  sqlite, caches, embedded servers); mis-declarations fail at schema level.
-- `scripts/audit_public_tree.py` fails CI when the public tree contains
-  credential patterns, machine paths, or runtime filenames.
+See the [threat model](docs/THREAT_MODEL.md) for the complete boundary.
 
 ## Workspace layout
 
 ```toml
-# workspace.toml — target-neutral by construction
 schema_version = 1
-[skills]                  directory = "skills"
-                          default_targets = ["codex", "claude", "dsh"]
-[instructions]            common = "instructions/global.md"   # marker | copy | include
-[mcp]                     registry = "mcp/servers.toml"       # env: secret refs only
-[extensions]              manifest = "extensions/manifest.toml"
-[overlays]                platform_dir / target_dir / host_dir  # base < target < platform < host < local
-[protect]                 paths = []                          # never-manage declarations
+
+[skills]
+directory = "skills"
+default_targets = ["codex", "claude", "dsh"]
+
+[instructions]
+common = "instructions/global.md"
+
+[mcp]
+registry = "mcp/servers.toml"
+
+[protect]
+paths = []
 ```
 
-A complete runnable example ships in
-[examples/starter-workspace](examples/starter-workspace) (validated in CI),
-together with two seed skills: `setup-skillferry` and `release-checklist`.
-
-Merge order is `base < target < platform < host < local override`; lists
-replace wholesale and dicts deep-merge, every value's origin is visible to
-`plan`, and conflicts are never silent
-([docs/PORTABILITY_CONTRACT.md](docs/PORTABILITY_CONTRACT.md)).
-
-## Not a dotfiles / symlink / GUI tool
-
-skillferry is deliberately a headless CLI. It is **not** a full-dotfiles
-synchronizer (it manages only declared, structured assets), it never creates
-symlinks or Windows junction/reparse points (the schema rejects them), it ships
-no GUI, it does not switch API
-providers, sync sessions/history, or "losslessly convert any plugin". The
-honest comparison with the existing landscape, including what we can and
-cannot claim about competitors, is in
-[docs/COMPARISON.md](docs/COMPARISON.md).
-
-## Adapter development
-
-Adding a target is bounded: implement `src/skillferry/adapters/base.py`'s
-interface (where each asset lands, the capability-backed grades, and the MCP
-rendering) and register it in `src/skillferry/adapters/registry.py`. See
-[docs/AGENT_MATRIX.md](docs/AGENT_MATRIX.md) for the evidence bar each grade
-must meet.
+Target, platform, host, and local overlays are merged in that order. Lists replace; dictionaries deep-merge; `plan` shows the origin of each value. A runnable example is available in [examples/starter-workspace](examples/starter-workspace).
 
 ## Migrating from codex-profile-sync
 
-`skillferry migrate --from codex-profile-sync <bundle> --output <dir>` converts
-the legacy bundle's skills and MCP declarations into a draft workspace
-(credential values become `secret:env/...` references; the bundle is never
-modified). Details in [docs/MIGRATION.md](docs/MIGRATION.md).
+```console
+$ skillferry migrate --from codex-profile-sync <bundle> --output <workspace>
+```
 
-## Documentation map
+The command converts supported skills and MCP declarations into a draft workspace without changing the original bundle. Credential values become secret references. See the [migration guide](docs/MIGRATION.md).
 
-The [docs/](docs/) tree is indexed by [docs/README.md](docs/README.md). For
-your role, start with:
+## Documentation and development
 
-| Role | Start with |
-| --- | --- |
-| Everyone | [docs/PORTABILITY_CONTRACT.md](docs/PORTABILITY_CONTRACT.md) — grades, merge order, conflicts, exit codes |
-| Security review | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) + [SECURITY.md](SECURITY.md) |
-| Contributors | [CONTRIBUTING.md](CONTRIBUTING.md) + [docs/AGENT_MATRIX.md](docs/AGENT_MATRIX.md) |
-| Comparing alternatives | [docs/COMPARISON.md](docs/COMPARISON.md) |
-| Legacy migration | [docs/MIGRATION.md](docs/MIGRATION.md) |
-| Release and platform evidence | [docs/acceptance/release-0.1.0.md](docs/acceptance/release-0.1.0.md) · [docs/acceptance/macos-native.md](docs/acceptance/macos-native.md) · [docs/acceptance/windows-native.md](docs/acceptance/windows-native.md) |
+- [Documentation index](docs/README.md)
+- [Portability contract](docs/PORTABILITY_CONTRACT.md)
+- [Agent matrix](docs/AGENT_MATRIX.md)
+- [Threat model](docs/THREAT_MODEL.md)
+- [Release `0.1.0` acceptance](docs/acceptance/release-0.1.0.md)
+- [Changelog](CHANGELOG.md)
 
-Chinese translations: [README.zh-CN.md](README.zh-CN.md) is the entry point,
-core documents live in [docs/zh-CN/](docs/zh-CN/), and the Chinese release
-history is [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md). The English release
-history is [CHANGELOG.md](CHANGELOG.md).
-
-## Roadmap
-
-- **A (0.1.0)**: the portable core — skills/rules/MCP rendering,
-  grades, ownership ledger, import/export/migrate, CI on 3 OS × Python 3.11–3.13.
-- **B**: Gemini CLI adapter (first v1.x target), `lockfile`/provenance records.
-- **C**: team layer (`scope/team` overlays), SSH/remote targets.
-- **D**: reference implementations as the SKILL.md/mcp.json standards converge.
+```shell
+python -m pip install -e '.[dev]'
+pytest
+ruff check .
+python scripts/audit_public_tree.py .
+```
 
 ## License
 

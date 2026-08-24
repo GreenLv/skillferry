@@ -1,12 +1,6 @@
 # 文档索引（中文）
 
-skillferry 的仓库文档分为三处：根目录的双语 README
-（[README.md](../../README.md) / [README.zh-CN.md](../../README.zh-CN.md)）、
-本 `docs/` 目录，以及根目录的
-[CONTRIBUTING.md](../../CONTRIBUTING.md) /
-[SECURITY.md](../../SECURITY.md) / [CHANGELOG.md](../../CHANGELOG.md) /
-[CHANGELOG.zh-CN.md](../../CHANGELOG.zh-CN.md)。
-本页是 `docs/` 树的中文入口，并按角色给出阅读顺序。
+请先阅读根目录的双语 README（[中文](../../README.zh-CN.md) / [English](../../README.md)）。本索引按角色连接操作、安全、迁移、贡献、发布与验收文档。
 
 ## 按角色阅读
 
@@ -30,12 +24,8 @@ skillferry 的仓库文档分为三处：根目录的双语 README
 | [英文验收记录](../acceptance/macos-native.md) | macOS 真机完整演练的证据记录 |
 | [英文验收记录](../acceptance/windows-native.md) | Windows 真机完整演练的证据记录 |
 
-验收记录刻意保持英文：它们是带时间戳的命令实录与机器证据，不是需要翻译
-的叙述性文字。
+验收记录刻意保持英文：它们是带时间戳的命令实录与机器证据，不是需要翻译的叙述性文字。
 
 ## 英文原版
 
-每个核心中文文档对应的英文原版位于 `docs/` 同级目录、文件名相同，两份保持
-同步。验收记录是英文原始证据；更新历史另见根目录的
-[CHANGELOG.zh-CN.md](../../CHANGELOG.zh-CN.md)。若发现翻译差异，以英文原版
-和验收记录中的事实为准，并欢迎提交 issue。
+每个核心中文文档在 `docs/` 下都有同名英文版，两种语言共享同一组产品事实。验收记录保留英文原始证据；更新历史另见根目录的 [CHANGELOG.zh-CN.md](../../CHANGELOG.zh-CN.md)。若两种语言出现事实差异，应回到实现和验收记录核对，并欢迎提交 issue。

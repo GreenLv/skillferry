@@ -2,58 +2,37 @@
 
 [English](CHANGELOG.md)
 
-这里按时间倒序记录 skillferry 的正式公开版本。每个版本先列出影响最大的变化，
-再说明实现内容，并给出精简的验证边界。`0.1.0` 是当前最新的正式发布版本。
+这里按时间倒序记录公开版本。`0.1.0` 是当前最新版本。
 
 ## 未发布
 
 ### 文档
 
-- 按“产品要解决的问题、核心承诺、发布状态、证据边界”重新组织双语 README。
-- 新增中文更新日志，并同步文档索引、可移植性矩阵、对比说明、威胁模型和发布记录。
-- 修正 `export` 命令的文档写法：可共享导出是 `skillferry export <目标目录>`，
-  并不存在 `--shareable` 旗标（CLI 中从未实现过该旗标）。
-- 当前文档整理与已经发布的 `v0.1.0` tag 分开；本节不包含运行时行为变化。
+- 把安装和第一条 `plan` → `apply` → `doctor` 使用路径移到中英文 README 开头。
+- 删除产品口号和发布过程叙述，直接说明 skillferry 会搬运哪些资产、拒绝搬运哪些内容，以及如何处理冲突、备份和回滚。
+- 保留真实的 `skillferry export <目标目录>` 命令，并链接详细发布证据，不再在 README 重复验收过程。
 
-## 0.1.0 — 2026-08-20
+本次文档更新没有改变运行时行为。
 
-可移植 Agent workspace 核心的首个公开版本（路线图阶段 A）。
+## 0.1.0 - 2026-08-20
 
-### 重点
+首个公开版本允许用户在一份 workspace 中描述 Skills、全局指令和不含秘密值的 MCP 模板，预览它们将如何映射到 Codex、Claude Code 和 DeepSeek Harness，再应用已经审阅的结果；已有本地修改不会被静默覆盖。
 
-- 目标中立的 `workspace.toml` 一次描述 Skills、全局指令、MCP 模板、扩展、overlay
-  和受保护路径，再由适配器渲染成 Codex、Claude Code、DeepSeek Harness 的配置。
-- `plan` 输出有证据支撑的 `native`、`translated`、`degraded`、`manual` 或
-  `unsupported` 等级，而不是把所有目标都写成无损兼容。
-- Secret 引用留在 workspace 中，解析后的值只留在本机；可共享的 `export`
-  会拒绝包含凭据形态内容的文件，也不会展开引用。
-- 基于哈希的所有权账本、显式冲突解决、备份、脱敏副本和按目标回滚，避免静默覆盖。
+### 新增
 
-### 变化
+- `skillferry init` 创建 workspace，`import` 导入受支持的 Codex 或 Claude Code 资产，`plan` 预览各目标变化，`apply` 写入审阅后的结果，`doctor` 报告漂移或冲突。
+- 每项资产都有明确的可移植性等级：`native` 表示目标可以直接加载，`translated` 表示需要转换，`degraded` 会说明已知损失，`manual` 给出用户操作，`unsupported` 则明确拒绝假装兼容。
+- Secret 值只作为本地引用存在。公开导出会扫描凭据形态内容，发现风险时拒绝生成结果，不会展开这些引用。
+- 基于哈希的所有权记录会区分 skillferry 以前写入的文件与无关本地文件。`apply` 修改受管文件前会创建可恢复备份，遇到冲突时要求用户明确选择处理方式。
+- 提供 Codex、Claude Code 和 DeepSeek Harness 适配器、可运行的 starter workspace，以及从 `codex-profile-sync` 迁移的入口。
 
-- 增加 schema v1：Skills、指令（`marker`/`copy`/`include`）、MCP registry、扩展
-  manifest、正交 overlay（`base < target < platform < host < local`）和 `[protect]`
-  声明。字面秘密、路径穿越、软链接、Windows junction/reparse point、不可审计二进制
-  和受保护状态误声明都会被拒绝。
-- 增加 CLI 工作流：`init`、`import --from codex|claude`、`plan`、`apply`、`doctor`、
-  `status`、可共享的 `export` 和 `migrate --from codex-profile-sync`。
-- 增加 Codex、Claude Code、DeepSeek Harness 适配器、`setup-skillferry` 与
-  `release-checklist` 种子 skill，以及可运行的 `examples/starter-workspace`。
-- 增加公共树审计器、workspace 校验器、双语 README 与核心文档翻译、可移植性契约、
-  威胁模型、能力矩阵、对比说明、迁移指南和平台验收记录。
-- 加固多行秘密扫描、导入 skill 检查、旧版迁移、部分写入回滚、备份脱敏，以及源变更
-  与本地编辑的区分处理。
-- 固定 `hatchling<1.32`，使发行包保持 `Metadata-Version: 2.4`，通过发布工具链的
-  `twine check --strict` 门禁。
+### 技术说明
 
-### 验证
+- Workspace 格式版本 1 使用 `workspace.toml` 描述 Skills、指令渲染、MCP server、扩展、overlay 和受保护路径。
+- 运行时会拒绝明文 Secret、路径穿越、不安全链接和 Windows reparse point、不可审计二进制，以及管理受保护运行时状态的声明。
+- 打包固定 `hatchling<1.32`，使发布产物的元数据继续通过严格发布检查。
 
-- 发布提交为 `a78bf54d042ce1cf7eb16a056237fd32bb56d238`，带注释 tag `v0.1.0` 指向该提交。
-- 发布门禁通过 81 项测试、3 项平台条件跳过、Ruff、公共树审计、种子 skill parity、
-  starter workspace 校验、wheel/sdist 构建和严格包元数据检查。
-- macOS 与 Windows 均完成独立原生验收。Windows 记录单独披露了 2 项需要权限的符号
-  链接测试跳过、未安装 Claude Code、DSH 启动器行为和 Windows ACL 限制；这些事实不会
-  被压缩成笼统的兼容性声明。
-- GitHub Release `v0.1.0` 与 PyPI `skillferry==0.1.0` 均已发布；从 PyPI 新环境安装后，
-  `skillferry --version` 返回 `0.1.0`。完整的发布回读见
-  [发布验收记录](docs/acceptance/release-0.1.0.md)。
+### 验证与发布
+
+- 发布门禁通过 81 项测试、3 项平台条件跳过、Ruff、公共树与种子 Skill 检查、starter workspace 校验、发行包构建和严格包元数据检查。
+- macOS 和 Windows 原生验收在各自记录的平台边界内通过。GitHub Release `v0.1.0` 与 PyPI `skillferry==0.1.0` 已公开；精确提交、产物、检查和限制见[发布验收记录](docs/acceptance/release-0.1.0.md)。

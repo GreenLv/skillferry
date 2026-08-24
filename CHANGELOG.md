@@ -2,74 +2,37 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
-All notable public releases are documented here, newest first. Each version
-opens with its highest-impact changes, followed by implementation details and
-a compact validation note. `0.1.0` is the latest published release.
+Public releases are listed newest first. `0.1.0` is the latest published version.
 
 ## Unreleased
 
 ### Documentation
 
-- Reorganized the bilingual README around the product problem, core promises,
-  release status, and evidence boundaries.
-- Added a Chinese changelog and synchronized the documentation index,
-  portability matrix, comparison, threat model, and release record.
-- Corrected the documented `export` command: the shareable export is
-  `skillferry export <destination>`, not a `--shareable` flag, which never
-  existed in the CLI.
-- Kept the current documentation follow-up separate from the already-published
-  `v0.1.0` tag; no runtime behavior changes are included here.
+- Moved installation and the first `plan` → `apply` → `doctor` workflow to the beginning of both READMEs.
+- Replaced product slogans and release-process narration with the exact assets skillferry moves, the assets it refuses to move, and its conflict, backup, and rollback behavior.
+- Kept the real `skillferry export <destination>` command and linked detailed release evidence instead of repeating it in the README.
 
-## 0.1.0 — 2026-08-20
+There is no runtime behavior change in this documentation update.
 
-First public release of the portable agent-workspace core (roadmap stage A).
+## 0.1.0 - 2026-08-20
 
-### Highlights
+The first public release lets one workspace describe Skills, global instructions, and non-secret MCP templates, preview how they will map to Codex, Claude Code, and DeepSeek Harness, and apply the reviewed result without silently overwriting local changes.
 
-- A target-neutral `workspace.toml` describes skills, global instructions, MCP
-  templates, extensions, overlays, and protected paths once; adapters render
-  it for Codex, Claude Code, and DeepSeek Harness.
-- `plan` reports evidence-backed `native`, `translated`, `degraded`, `manual`,
-  or `unsupported` grades instead of treating every target as lossless.
-- Secret references stay in the workspace while resolved values remain local;
-  the shareable `export` refuses credential-shaped content and never expands a
-  reference.
-- Hash-based ownership, explicit conflict resolution, backups, redacted views,
-  and per-target rollback prevent silent overwrites.
+### Added
 
-### Changes
+- `skillferry init` creates a workspace; `import` brings in supported Codex or Claude Code assets; `plan` previews each target; `apply` writes the reviewed result; and `doctor` reports drift or conflicts.
+- Every asset receives a portability grade: `native` means the target can load it directly, `translated` means skillferry converts it, `degraded` names a known limitation, `manual` prints a user action, and `unsupported` refuses to pretend the asset can move.
+- Secret values remain local references. Public export scans copied files for credential-shaped content and refuses unsafe output instead of expanding those references.
+- A hash-based ownership record distinguishes files previously written by skillferry from unrelated local files. Before changing an owned file, `apply` creates a recoverable backup; conflicts require an explicit resolution.
+- Target adapters cover Codex, Claude Code, and DeepSeek Harness, with a starter workspace and migration from `codex-profile-sync`.
 
-- Added schema v1 validation for skills, instructions (`marker`/`copy`/`include`),
-  MCP registries, extension manifests, orthogonal overlays
-  (`base < target < platform < host < local`), and `[protect]` declarations.
-  Literal secrets, path traversal, symlinks, Windows junctions/reparse points,
-  opaque binaries, and protected-state mis-declarations are rejected.
-- Added the CLI workflow: `init`, `import --from codex|claude`, `plan`, `apply`,
-  `doctor`, `status`, the shareable `export`, and
-  `migrate --from codex-profile-sync`.
-- Added Codex, Claude Code, and DeepSeek Harness adapters, the
-  `setup-skillferry` and `release-checklist` seed skills, and the runnable
-  `examples/starter-workspace`.
-- Added the public-tree auditor, workspace validator, bilingual README and
-  core-document translations, portability contract, threat model, capability
-  matrix, comparison, migration guide, and platform acceptance records.
-- Hardened multiline secret scanning, imported-skill inspection, legacy
-  migration, rollback of partial writes, redacted backup generation, and
-  source-change versus local-edit reconciliation.
-- Pinned `hatchling<1.32` so distributions retain `Metadata-Version: 2.4`,
-  which passes the release toolchain's `twine check --strict` gate.
+### Technical details
 
-### Validation
+- Workspace format version 1 describes Skills, instruction rendering, MCP servers, extensions, overlays, and protected paths in `workspace.toml`.
+- The runtime rejects literal secrets, path traversal, unsafe links and Windows reparse points, unauditable binaries, and attempts to manage protected runtime state.
+- Packaging pins `hatchling<1.32` so the release artifacts retain metadata accepted by the strict publishing checks.
 
-- The release commit is `a78bf54d042ce1cf7eb16a056237fd32bb56d238`, targeted by
-  annotated tag `v0.1.0`.
-- The release gate passed 81 tests with 3 platform-conditioned skips, Ruff,
-  the public-tree audit, seed-skill parity, starter-workspace validation,
-  wheel/sdist build, and strict package metadata checks.
-- Independent native acceptance passed on macOS and Windows. The Windows
-  record separately documents two privileged symlink skips, Claude Code not
-  being installed, DSH launcher behavior, and Windows ACL limits; those facts
-  are not collapsed into a generic compatibility claim.
-- GitHub Release `v0.1.0` and PyPI `skillferry==0.1.0` were published. A fresh
-  PyPI install reported `skillferry --version` as `0.1.0`. Full publication
-  readback is in [the release acceptance record](docs/acceptance/release-0.1.0.md).
+### Validation and release
+
+- The release gate passed 81 tests with 3 platform-conditioned skips, Ruff, public-tree and seed-Skill checks, starter-workspace validation, package builds, and strict package metadata checks.
+- Native macOS and Windows acceptance passed within their recorded platform limits. GitHub Release `v0.1.0` and PyPI `skillferry==0.1.0` are public; the exact commit, artifacts, checks, and limitations are in [the release acceptance record](docs/acceptance/release-0.1.0.md).

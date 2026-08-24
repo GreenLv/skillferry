@@ -1,11 +1,6 @@
 # Documentation index
 
-skillferry's documentation lives in three places: the bilingual root READMEs
-([README.md](../README.md) / [README.zh-CN.md](../README.zh-CN.md)), this
-`docs/` tree, and the root-level [CONTRIBUTING.md](../CONTRIBUTING.md) /
-[SECURITY.md](../SECURITY.md) / [CHANGELOG.md](../CHANGELOG.md) /
-[CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md). This page
-maps the `docs/` tree and suggests a reading order per role.
+Start with the bilingual root READMEs ([English](../README.md) / [简体中文](../README.zh-CN.md)). This index routes detailed operation, security, migration, contribution, release, and acceptance documents by role.
 
 ## Reading paths
 
@@ -30,12 +25,8 @@ maps the `docs/` tree and suggests a reading order per role.
 | [acceptance/windows-native.md](acceptance/windows-native.md) | Evidence record: full rehearsal on a real Windows machine |
 | [acceptance/zero-change-codex-sync.md](acceptance/zero-change-codex-sync.md) | Proof that building skillferry never mutated the legacy codex-sync repo |
 
-The acceptance records are intentionally English-only: they are timestamped
-command transcripts and machine evidence, not prose to translate.
+The acceptance records are intentionally English-only: they are timestamped command transcripts and machine evidence, not prose to translate.
 
 ## Chinese translations
 
-The core documents have Chinese translations in
-[zh-CN/](zh-CN/README.md); the root entry point is
-[README.zh-CN.md](../README.zh-CN.md), with release history in
-[CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md).
+The core documents have Chinese translations in [zh-CN/](zh-CN/README.md); the root entry point is [README.zh-CN.md](../README.zh-CN.md), with release history in [CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md).
