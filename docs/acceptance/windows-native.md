@@ -3,7 +3,8 @@
 Status: **PARTIAL — the isolated native CLI and Windows-specific rehearsal
 passed, but one repository gate fails at the requested HEAD.** This record is
 not a tag, package publication, GitHub Actions result, PyPI result, or Release
-acceptance.
+acceptance. The PARTIAL status describes the requested baseline `a9daa6f`
+only; see the follow-up section at the end of this document.
 
 Executed on 2026-08-25 in a native Windows PowerShell session at the exact
 detached HEAD a9daa6f20eac59c9042688baa795c6947b673bdc. The working tree was clean before
@@ -261,3 +262,21 @@ validation-only change and was not silently applied.
   82 passed, 2 skipped.
 - The build and wheel reinstall were local only. No CI, tag, push, package
   upload, PyPI, GitHub Release, or other public publication was performed.
+
+## Follow-up (2026-08-25)
+
+The committed canonical/starter description drift recorded above was resolved
+after this native run:
+
+- Commit `07ce75b` re-copied `skills/release-checklist/SKILL.md` into
+  `examples/starter-workspace/skills/release-checklist/SKILL.md` byte-for-byte.
+  The canonical description stays quoted because it contains a colon-space
+  sequence (`repository: tests`) that invalidates an unquoted YAML plain
+  scalar.
+- At the integrated main, `scripts/check_seed_skills_parity.py` exits 0 and
+  the remaining repository gates pass (macOS verification: pytest 82 passed,
+  3 skipped Windows-junction tests; ruff; public-tree audit; workspace
+  validation).
+- This record retains PARTIAL because it documents the gate outcome at the
+  requested baseline `a9daa6f`; that historical result is not retroactively
+  edited.
