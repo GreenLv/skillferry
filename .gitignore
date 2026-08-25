@@ -24,6 +24,9 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Distribution workdir: private channel candidates and evidence never enter the repo.
+.distribution/
+
 # Agent runtime artifacts that could leak from a workspace
 auth.json
 history.jsonl
