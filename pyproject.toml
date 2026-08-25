@@ -39,6 +39,13 @@ dev = [
   "ruff>=0.6",
 ]
 
+[project.urls]
+Homepage = "https://github.com/GreenLv/skillferry"
+Repository = "https://github.com/GreenLv/skillferry"
+Issues = "https://github.com/GreenLv/skillferry/issues"
+Changelog = "https://github.com/GreenLv/skillferry/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/GreenLv/skillferry/tree/main/docs"
+
 [project.scripts]
 skillferry = "skillferry.cli:main"
 

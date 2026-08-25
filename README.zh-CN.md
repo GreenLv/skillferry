@@ -15,11 +15,15 @@
 
 需要 Python 3.11 或更高版本。
 
+使用 `pipx` 安装 CLI 本体：
+
 ```console
 $ pipx install skillferry==0.1.0
 $ skillferry init my-workspace
 $ cd my-workspace
 ```
+
+仓库中还包含两个可安装的 Agent Skill。使用 `npx skills add GreenLv/skillferry` 安装这些 Skill；该命令不会安装 Python CLI 本体。
 
 把 Skill 放进 `skills/`，编辑 `instructions/global.md`，或在 `mcp/servers.toml` 中声明 MCP server。然后检查并应用结果：
 

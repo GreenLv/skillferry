@@ -15,11 +15,15 @@ The latest published version is `0.1.0` on GitHub and PyPI.
 
 Python 3.11 or newer is required.
 
+Install the CLI itself with `pipx`:
+
 ```console
 $ pipx install skillferry==0.1.0
 $ skillferry init my-workspace
 $ cd my-workspace
 ```
+
+The repository also contains two installable Agent Skills. Install those Skills with `npx skills add GreenLv/skillferry`; this does not install the Python CLI.
 
 Add skills under `skills/`, edit `instructions/global.md`, or declare MCP servers in `mcp/servers.toml`. Then review and apply the result:
 

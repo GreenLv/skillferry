@@ -1,6 +1,6 @@
 ---
 name: release-checklist
-description: Run a release checklist for a software repository: tests, public-tree audit, changelog, artifacts, and rollback readiness before any tag or publish.
+description: "Run a release checklist for a software repository: tests, public-tree audit, changelog, artifacts, and rollback readiness before any tag or publish."
 targets: [codex, claude, dsh]
 version: 0.1.0
 ---
