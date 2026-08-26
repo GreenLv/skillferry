@@ -9,7 +9,6 @@
 | 评估是否采用 skillferry 的新用户 | [README.zh-CN.md](../../README.zh-CN.md) → [可移植性契约](PORTABILITY_CONTRACT.md) → [与现有工具对比](COMPARISON.md) |
 | 安全评审 / 谨慎用户 | [安全威胁模型](THREAT_MODEL.md) → [SECURITY.zh-CN.md](../../SECURITY.zh-CN.md) → 英文验收记录 |
 | 贡献者 / 适配器作者 | [CONTRIBUTING.zh-CN.md](../../CONTRIBUTING.zh-CN.md) → [适配器能力矩阵](AGENT_MATRIX.md) |
-| codex-profile-sync 老用户 | [迁移指南](MIGRATION.md) |
 
 ## 文档清单
 
@@ -19,7 +18,6 @@
 | [THREAT_MODEL.md](THREAT_MODEL.md) 安全威胁模型 | 资产与信任边界、设计上拒绝的九类威胁、v1 已承认的限制、范围外事项 |
 | [AGENT_MATRIX.md](AGENT_MATRIX.md) 适配器能力矩阵 | 各目标的资产落点（加载路径），以及每个等级背后的证据 |
 | [COMPARISON.md](COMPARISON.md) 与现有工具对比 | 实测的生态对比；对竞品哪些能写、哪些不能写 |
-| [MIGRATION.md](MIGRATION.md) 迁移指南 | 从 codex-profile-sync bundle 的一次性转换 |
 | [发布验收记录](../acceptance/release-0.1.0.md) | 0.1.0 的发布身份、门禁结果、发布后回读与证据边界 |
 | [英文验收记录](../acceptance/macos-native.md) | macOS 真机完整演练的证据记录 |
 | [英文验收记录](../acceptance/windows-native.md) | Windows 真机完整演练的证据记录 |

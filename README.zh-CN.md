@@ -118,14 +118,6 @@ paths = []
 
 目标、平台、主机和本地覆盖配置按该顺序合并。列表整体替换，字典深合并，`plan` 会显示每个值的来源。可运行示例位于 [examples/starter-workspace](examples/starter-workspace)。
 
-## 从 codex-profile-sync 迁移
-
-```console
-$ skillferry migrate --from codex-profile-sync <bundle> --output <workspace>
-```
-
-该命令把受支持的 Skill 和 MCP 声明转换成工作区草稿，不修改原配置包。凭据值会转成秘密值引用。详见[迁移指南](docs/zh-CN/MIGRATION.md)。
-
 ## 文档与开发
 
 - [文档索引](docs/zh-CN/README.md)

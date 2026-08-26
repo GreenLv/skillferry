@@ -9,7 +9,6 @@ Start with the bilingual root READMEs ([English](../README.md) / [简体中文](
 | New user evaluating skillferry | [README](../README.md) → [PORTABILITY_CONTRACT](PORTABILITY_CONTRACT.md) → [COMPARISON](COMPARISON.md) |
 | Security reviewer / cautious user | [THREAT_MODEL](THREAT_MODEL.md) → [SECURITY.md](../SECURITY.md) → the acceptance records |
 | Contributor / adapter author | [CONTRIBUTING.md](../CONTRIBUTING.md) → [AGENT_MATRIX](AGENT_MATRIX.md) → [acceptance/](acceptance/) |
-| Legacy codex-profile-sync user | [MIGRATION](MIGRATION.md) |
 
 ## Documents
 
@@ -19,7 +18,6 @@ Start with the bilingual root READMEs ([English](../README.md) / [简体中文](
 | [THREAT_MODEL.md](THREAT_MODEL.md) | Assets and trust boundaries, the nine refused threats, acknowledged v1 limits, out of scope |
 | [AGENT_MATRIX.md](AGENT_MATRIX.md) | Per-target loading paths (where each asset lands) and the evidence behind every grade |
 | [COMPARISON.md](COMPARISON.md) | Measured landscape comparison; what we can and cannot claim about competitors |
-| [MIGRATION.md](MIGRATION.md) | One-time conversion from a codex-profile-sync bundle |
 | [acceptance/release-0.1.0.md](acceptance/release-0.1.0.md) | Release identity, gate results, publication readback, and evidence boundaries |
 | [acceptance/macos-native.md](acceptance/macos-native.md) | Evidence record: full rehearsal on a real macOS machine |
 | [acceptance/windows-native.md](acceptance/windows-native.md) | Evidence record: full rehearsal on a real Windows machine |

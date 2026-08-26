@@ -118,14 +118,6 @@ paths = []
 
 Target, platform, host, and local overlays are merged in that order. Lists replace; dictionaries deep-merge; `plan` shows the origin of each value. A runnable example is available in [examples/starter-workspace](examples/starter-workspace).
 
-## Migrating from codex-profile-sync
-
-```console
-$ skillferry migrate --from codex-profile-sync <bundle> --output <workspace>
-```
-
-The command converts supported skills and MCP declarations into a draft workspace without changing the original bundle. Credential values become secret references. See the [migration guide](docs/MIGRATION.md).
-
 ## Documentation and development
 
 - [Documentation index](docs/README.md)
