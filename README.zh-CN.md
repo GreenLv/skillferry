@@ -5,7 +5,7 @@
 [![PyPI](https://img.shields.io/pypi/v/skillferry)](https://pypi.org/project/skillferry/)
 [![License](https://img.shields.io/github/license/GreenLv/skillferry)](LICENSE)
 
-[English](README.md) | [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) | [介绍文章](https://blog.csdn.net/LvGreat/article/details/163969269) | [更新日志](CHANGELOG.zh-CN.md)
 
 在 Codex、Claude Code 和 DeepSeek Harness 之间搬运 Skill、全局指令和不含秘密值的 MCP 模板。skillferry 把这些资产放在一份适合 Git 管理的工作区中，逐项说明每个目标能否加载，同时不复制凭据值或运行时状态。
 
