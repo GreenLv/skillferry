@@ -5,7 +5,7 @@
 [![PyPI](https://img.shields.io/pypi/v/skillferry)](https://pypi.org/project/skillferry/)
 [![License](https://img.shields.io/github/license/GreenLv/skillferry)](LICENSE)
 
-[简体中文](README.zh-CN.md) | [Introduction](https://greenlv.github.io/blogs/new-machine-or-new-agent-why-do-your-skills-go-missing/) | [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) | [Distribution](docs/distribution.md) | [Introduction](https://greenlv.github.io/blogs/new-machine-or-new-agent-why-do-your-skills-go-missing/) | [Changelog](CHANGELOG.md)
 
 Move skills, global instructions, and non-secret MCP templates between Codex, Claude Code, and DeepSeek Harness. skillferry keeps them in one Git-friendly workspace, shows what each target can load, and never copies credentials.
 
@@ -124,6 +124,7 @@ Target, platform, host, and local overlays are merged in that order. Lists repla
 - [Portability contract](docs/PORTABILITY_CONTRACT.md)
 - [Agent matrix](docs/AGENT_MATRIX.md)
 - [Threat model](docs/THREAT_MODEL.md)
+- [Distribution](docs/distribution.md)
 - [Release `0.1.0` acceptance](docs/acceptance/release-0.1.0.md)
 - [Changelog](CHANGELOG.md)
 

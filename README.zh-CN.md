@@ -5,7 +5,7 @@
 [![PyPI](https://img.shields.io/pypi/v/skillferry)](https://pypi.org/project/skillferry/)
 [![License](https://img.shields.io/github/license/GreenLv/skillferry)](LICENSE)
 
-[English](README.md) | [介绍文章](https://blog.csdn.net/LvGreat/article/details/163969269) | [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) | [分发渠道](docs/distribution.md) | [介绍文章](https://blog.csdn.net/LvGreat/article/details/163969269) | [更新日志](CHANGELOG.zh-CN.md)
 
 在 Codex、Claude Code 和 DeepSeek Harness 之间搬运 Skill、全局指令和不含秘密值的 MCP 模板。skillferry 把这些资产放在一份适合 Git 管理的工作区中，逐项说明每个目标能否加载，同时不复制凭据值或运行时状态。
 
@@ -124,6 +124,7 @@ paths = []
 - [可移植性契约](docs/zh-CN/PORTABILITY_CONTRACT.md)
 - [Agent 能力矩阵](docs/zh-CN/AGENT_MATRIX.md)
 - [安全威胁模型](docs/zh-CN/THREAT_MODEL.md)
+- [分发渠道](docs/distribution.md)
 - [0.1.0 发布验收](docs/acceptance/release-0.1.0.md)
 - [更新日志](CHANGELOG.zh-CN.md)
 
