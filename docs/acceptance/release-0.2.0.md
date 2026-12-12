@@ -1,10 +1,37 @@
-# Release 0.2.0 verification
+# Release 0.2.0 acceptance record
 
 [Release notes](../releases/0.2.0.md) · [Upgrade and recovery](../UPGRADE.md) · [Development plan](../DEVELOPMENT_PLAN.md)
 
-The release uses one version for all thirteen tasks below. Each row states the behavior to check. The linked tests use synthetic workspaces. A passing test establishes the listed behavior within that fixture.
+On 2026-12-12, skillferry 0.2.0 shipped on [GitHub](https://github.com/GreenLv/skillferry/releases/tag/v0.2.0) and [PyPI](https://pypi.org/project/skillferry/0.2.0/). The annotated tag `v0.2.0` points to [`b99c66f7a99381048012c5b43f2965f15b7c36b8`](https://github.com/GreenLv/skillferry/commit/b99c66f7a99381048012c5b43f2965f15b7c36b8).
 
-| Task | Evidence | Expected outcome |
+## Published files
+
+The [publishing run](https://github.com/GreenLv/skillferry/actions/runs/48968434765) reused the two packages from the [accepted CI run](https://github.com/GreenLv/skillferry/actions/runs/48967894829). Both files downloaded anonymously from GitHub and PyPI matched the CI files byte for byte. The GitHub tag archive also matched all 100 files in the release commit.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `skillferry-0.2.0-py3-none-any.whl` | 77,356 | `781c15cf5a1579aa9a77ffac9e05b16110c7a55871cc45e1f575c6dc79607aef` |
+| `skillferry-0.2.0.tar.gz` | 95,203 | `96f59be93ba0718a07c3335bf152c1d28d35f0b57eb70501d1959dc354790697` |
+
+Use the two named release assets for checksum comparisons. GitHub generates its own source archives from the tag.
+
+## Platform and package results
+
+- All 14 CI jobs passed. Nine source jobs covered Python 3.11, 3.12 and 3.13 on Ubuntu, macOS and Windows. They ran the test suite, Ruff, the public-tree audit, seed Skill comparisons and starter workspace validation. The packaging job compared two clean builds and checked metadata and contents against Git.
+- Four fresh installations passed on hosted runners. The same wheel ran on all three systems. Ubuntu also installed the source distribution. The Windows tests rejected NTFS junctions. The Windows wheel check confirmed that access rules on the backup directory and its contents granted access only to the current user.
+- Fresh installs from PyPI with `pip` and `pipx` passed the English and Chinese quick starts in isolated homes. Reinstalling 0.1.0 with `pipx` and then upgrading to 0.2.0 produced the expected CLI version at each step.
+
+## Upgrade and client results
+
+Upgrade and rollback passed with the published 0.1.0 and 0.2.0 wheels for Codex alone and for all three targets together. With older nested Claude settings present, the three-target upgrade stopped before writing. After reconciliation, a second application made no changes. Restoring the backups and previous Claude settings recovered the original file bytes, permissions and ownership ledger. The 0.1.0 checks then passed.
+
+In isolated macOS homes, Codex, Claude Code and DeepSeek Harness each reported the expected command and arguments for a synthetic MCP entry written by the published wheel. Claude Code also found the entry in a custom configuration directory. These checks establish configuration discovery only. Server startup, model calls and Skill loading in a live session remain unverified.
+
+## Coverage by task
+
+All thirteen tasks shipped in 0.2.0. The linked tests use synthetic workspaces. Each row describes the behavior checked within those fixtures.
+
+| Task | Evidence | Behavior verified |
 | --- | --- | --- |
 | A1 | [Portable inputs](../../tests/test_portable_inputs.py), [adapter contracts](../../tests/test_adapter_contracts.py) | Skip referenced files, refuse literal environment values and verify rotation before any write. |
 | A2 | [Workspace checks](../../tests/test_workspace.py), [regressions](../../tests/test_regressions.py) | Honor manifest paths and validate merged overrides before planning removal. |
@@ -20,14 +47,6 @@ The release uses one version for all thirteen tasks below. Each row states the b
 | C2 | [Pins](../../tests/test_scope.py) | Check raw bytes, reject mismatches and allow the prior version to be restored. |
 | C3 | [Diagnostics](../../tests/test_scope.py) | Report file state separately from availability and evidence of loading. |
 
-## Package and platform checks
+## Reproducing the checks
 
-The [CI workflow](../../.github/workflows/ci.yml) tests the source on Linux, macOS and Windows with Python 3.11, 3.12 and 3.13. It compares two builds, checks the package inventory against Git and runs fresh installs from the same wheel on all three systems. The source distribution gets a separate Linux install. The [release checks](../../tests/test_release_integrity.py) reject unexpected files, versions, source identity and digests.
-
-[Installation checks](../../scripts/accept_distribution.py) use temporary homes. They verify configuration files, UTF-8 text, repeat application, shared ownership, conflicts, import, export and private backup access. The Windows check reads the backup ACL. It makes no claim about access controls on existing client directories.
-
-## Evidence limits
-
-An isolated upgrade exercise using the 0.1.0 source and all three synthetic targets reproduced the need to reconcile the previous Claude settings. Restoring the previous files and ledger returned the earlier CLI to a clean check. Client configuration lookup is separate from starting a server, invoking a model or observing a live session. See the [adapter matrix](../AGENT_MATRIX.md) for client-specific checks.
-
-For published files, compare the hashes of the [GitHub assets](https://github.com/GreenLv/skillferry/releases/tag/v0.2.0) with [PyPI](https://pypi.org/project/skillferry/0.2.0/). Use the tag commit for source comparisons. Later documentation updates do not change the packages.
+For the exact test versions, open the [tagged source](https://github.com/GreenLv/skillferry/tree/v0.2.0). The [CI workflow](https://github.com/GreenLv/skillferry/blob/v0.2.0/.github/workflows/ci.yml) runs the [release integrity tests](https://github.com/GreenLv/skillferry/blob/v0.2.0/tests/test_release_integrity.py) and [installation checks](https://github.com/GreenLv/skillferry/blob/v0.2.0/scripts/accept_distribution.py). The installation checks use temporary homes to exercise UTF-8 text, repeat application, shared ownership, conflicts, import, export and private backups. Backup permission checks do not cover existing client directories. See the [adapter matrix](../AGENT_MATRIX.md) for the client lookup commands.
