@@ -1,10 +1,8 @@
 # Contributing
 
-> 中文版：[贡献指南](CONTRIBUTING.zh-CN.md)
+[简体中文](CONTRIBUTING.zh-CN.md)
 
-skillferry is a headless CLI built around three promises: **target
-neutrality, a portability contract, and secrets that never move**. A
-contribution that weakens any of them is a regression, not a feature.
+Test changes with isolated directories and synthetic inputs. Keep generated files compatible with the target format and preserve unrelated user content.
 
 ## Ground rules
 
@@ -36,14 +34,8 @@ leakage).
 
 ## Adding an adapter
 
-Implement the `Adapter` interface in
-[src/skillferry/adapters/base.py](src/skillferry/adapters/base.py) (asset
-locations, grade derivations, MCP rendering), register it in
-`src/skillferry/adapters/registry.py`, add shape tests for the rendered files, and record
-the capability evidence in the matrix. A new adapter without evidence stays
-out of `native` by construction.
+Implement the [Adapter interface](src/skillferry/adapters/base.py), register it in `adapters/registry.py`, and extend the [shared contract tests](tests/test_adapter_contracts.py). Specify expected paths independently and exercise adoption, preservation, repeat application, protection, removal conflicts and rollback. Record grades and actual client loading separately.
 
-## Release checklist
+## Releasing a version
 
-The `release-checklist` seed skill is the canonical gate list for this repo;
-run it before any tag or publish.
+Follow the [release checklist](skills/release-checklist/SKILL.md). Set the version in `src/skillferry/__init__.py` and update both languages and release notes. Check a successful main-branch CI run, both package digests and the platform install results. Create the annotated `vX.Y.Z` tag at that commit. Dispatch `release.yml` on the tag with the registry, run ID, wheel SHA-256 and sdist SHA-256. The publishing job uploads only the verified files. Use `skillferry X.Y.Z` as the GitHub Release title. Verify the public bytes on both channels as described in the [acceptance guide](docs/acceptance/release-0.2.0.md).

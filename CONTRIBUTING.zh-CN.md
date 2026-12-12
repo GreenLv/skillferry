@@ -1,7 +1,8 @@
 # 贡献指南
 
-skillferry 是一个围绕三项承诺构建的无头 CLI：**目标中立、可移植性契约、
-秘密永不流动**。削弱其中任何一项的贡献都是回退，不是功能。
+[English](CONTRIBUTING.md)
+
+请用隔离目录和合成输入验证改动，确保生成的配置与目标格式一致，并保留用户的其他内容。
 
 ## 基本规则
 
@@ -30,13 +31,8 @@ $ python scripts/validate_workspace.py examples/starter-workspace
 
 ## 新增适配器
 
-在 [src/skillferry/adapters/base.py](src/skillferry/adapters/base.py) 实现
-`Adapter` 接口（资产落点、等级推导、MCP 渲染），在
-`src/skillferry/adapters/registry.py` 注册，为渲染出的文件添加形状测试，并在
-矩阵中记录能力证据。没有证据的
-新适配器按构造就无法进入 `native`。
+实现 [Adapter 接口](src/skillferry/adapters/base.py)，在 `adapters/registry.py` 注册，并扩展[共用契约测试](tests/test_adapter_contracts.py)。独立列出目标路径，核对首次接管、保留原文、重复应用、受保护项、删除冲突及回滚。各目标的等级和加载证据分开记录。
 
-## 发布清单
+## 版本发布
 
-`release-checklist` 种子 skill 是本仓库的权威门禁清单；打任何 tag 或发布
-之前先运行它。
+遵循[发布检查清单](skills/release-checklist/SKILL.md)。在 `src/skillferry/__init__.py` 设置版本，同步更新双语文档和发布说明。先核对主分支成功的 CI 运行、两份包的摘要以及各平台安装结果。为该提交创建带注释的 `vX.Y.Z` 标签。然后对标签手动运行 `release.yml`，选择目标仓库，填写运行编号、wheel 和源码包的 SHA-256。发布任务只上传经过验证的原文件。GitHub Release 标题使用 `skillferry X.Y.Z`。按[验收说明](docs/acceptance/release-0.2.0.md)核对两个渠道公开下载的字节。

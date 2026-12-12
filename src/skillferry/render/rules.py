@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from ..models import Change, GradeReport, TextWrite
 from ..secrets import scan_text
-from ..state import text_hash
+from ..state import text_hash, workspace_id
 from ..workspace import WorkspaceError
 from . import RenderContext
 
@@ -93,11 +93,7 @@ def parse_blocks(text: str) -> dict[str, BlockSpan]:
 def unmanaged_text(text: str) -> str:
     lines = normalize_text(text).splitlines()
     spans = parse_blocks(text)
-    managed = {
-        index
-        for span in spans.values()
-        for index in range(span.start, span.end + 1)
-    }
+    managed = {index for span in spans.values() for index in range(span.start, span.end + 1)}
     return "\n".join(line for index, line in enumerate(lines) if index not in managed)
 
 
@@ -119,13 +115,19 @@ def _secret_conflicts(ctx: RenderContext, sources: dict[str, Path]) -> None:
             findings = scan_text(path.read_text(encoding="utf-8"), label=str(path))
         except (OSError, UnicodeError) as exc:
             ctx.conflict(
-                "rules", name, str(path), f"cannot read instruction source: {exc}",
+                "rules",
+                name,
+                str(path),
+                f"cannot read instruction source: {exc}",
                 f"rules:{ctx.target}:{name}",
             )
             continue
         for finding in findings:
             ctx.conflict(
-                "rules", name, str(path), f"credential-looking content: {finding}",
+                "rules",
+                name,
+                str(path),
+                f"credential-looking content: {finding}",
                 f"rules:{ctx.target}:{name}",
             )
 
@@ -140,7 +142,6 @@ def _marker_merge(ctx: RenderContext, sources: dict[str, Path], *, include: bool
     except WorkspaceError as exc:
         ctx.conflict("rules", "all", str(target_file), str(exc), f"rules:{ctx.target}:all")
         return
-    original_unmanaged = unmanaged_text(original)
 
     bodies: dict[str, str] = {}
     for name, path in sorted(sources.items()):
@@ -148,7 +149,10 @@ def _marker_merge(ctx: RenderContext, sources: dict[str, Path], *, include: bool
             raw = normalize_text(path.read_text(encoding="utf-8")).strip()
         except (OSError, UnicodeError) as exc:
             ctx.conflict(
-                "rules", name, str(path), f"cannot read instruction source: {exc}",
+                "rules",
+                name,
+                str(path),
+                f"cannot read instruction source: {exc}",
                 f"rules:{ctx.target}:{name}",
             )
             continue
@@ -157,54 +161,85 @@ def _marker_merge(ctx: RenderContext, sources: dict[str, Path], *, include: bool
         else:
             bodies[name] = raw
         if not raw and not include:
-            ctx.plan.warnings.append(
-                f"rules:{ctx.target}: instruction source is empty: {path}"
-            )
+            ctx.plan.warnings.append(f"rules:{ctx.target}: instruction source is empty: {path}")
 
-    desired_names = set(bodies)
-    lines = normalize_text(original).splitlines()
-    output: list[str] = []
-    cursor = 0
-    for span in sorted(spans.values(), key=lambda item: item.start):
-        output.extend(lines[cursor : span.start])
-        if span.name in desired_names:
-            output.extend(render_block(span.name, bodies[span.name]))
-        cursor = span.end + 1
-    output.extend(lines[cursor:])
-    for name in sorted(desired_names):
-        if name in spans:
-            continue
-        output.extend(render_block(name, bodies[name]))
-
-    desired = "\n".join(output).rstrip("\n")
-    if desired:
-        desired += "\n"
-    if unmanaged_text(desired) != original_unmanaged:
+    previous = ctx.previous.get("rules", {})
+    if "file_hash" in previous:
         ctx.conflict(
             "rules",
             "all",
             str(target_file),
-            "merge would alter unmanaged rules content",
-            f"rules:{ctx.target}:all",
+            "review change from copy strategy",
+            f"rules:{ctx.target}:file",
         )
         return
+    owner = f"<!-- SKILLFERRY OWNER {workspace_id(ctx.ws.root)} -->"
+    newline = preferred_newline(original, ctx.plan.platform)
+    bom = "\ufeff" if original.startswith("\ufeff") else ""
+    lines = original.removeprefix("\ufeff").splitlines(keepends=True)
+    next_state = {}
+    replacements = {}
+    additions = []
+    for name in sorted(set(bodies) | set(previous)):
+        span = spans.get(name)
+        prior = previous.get(name, {})
+        identifier = f"rules:{ctx.target}:{name}"
+        current = "\n".join(span.lines) + "\n" if span else None
+        body = bodies.get(name)
+        if body is not None and (MARKER_RE.search(body) or "<!-- SKILLFERRY OWNER" in body):
+            ctx.conflict("rules", name, str(target_file), "nested ownership marker", identifier)
+            continue
+        plain = "\n".join(render_block(name, body)) + "\n" if body is not None else None
+        desired = (
+            "\n".join(render_block(name, owner + "\n" + body)) + "\n" if body is not None else None
+        )
+        if span:
+            markers = [line for line in span.lines if line.startswith("<!-- SKILLFERRY OWNER")]
+            if markers and markers != [owner]:
+                ctx.conflict(
+                    "rules", name, str(target_file), "another workspace owns this block", identifier
+                )
+                continue
+            matches = "rules" not in ctx.legacy and prior.get("block_sha256") == text_hash(current)
+            if current not in (desired, plain) and not matches:
+                decision = ctx.resolve(identifier)
+                if decision == "adopt":
+                    if desired is not None:
+                        next_state[name] = {"block_sha256": text_hash(current)}
+                    continue
+                if decision != "overwrite":
+                    ctx.conflict(
+                        "rules",
+                        name,
+                        str(target_file),
+                        "block edited locally or ownership unverified",
+                        identifier,
+                    )
+                    continue
+        if desired is not None:
+            next_state[name] = {"block_sha256": text_hash(desired)}
+        if desired == current:
+            continue
+        replacement = with_newline(desired or "", newline)
+        if span:
+            replacements[span.start] = (span.end + 1, replacement)
+        elif replacement:
+            additions.append(replacement)
 
-    next_state: dict[str, dict[str, str]] = {}
-    for name in desired_names:
-        next_state[name] = {
-            "block_sha256": text_hash("\n".join(render_block(name, bodies[name])) + "\n"),
-            "unmanaged_sha256": text_hash(original_unmanaged),
-        }
+    for start, (end, replacement) in sorted(replacements.items(), reverse=True):
+        lines[start:end] = [replacement]
+    rendered = bom + "".join(lines)
+    if additions and rendered and not rendered.endswith(("\r", "\n")):
+        rendered += newline
+    rendered += "".join(additions)
+    parse_blocks(rendered)
     ctx.next_ledger["rules"] = next_state
-
-    desired_native = with_newline(desired, preferred_newline(original, ctx.plan.platform))
-    if desired_native != original:
+    if rendered != original:
         label = "create" if not original else "update"
         ctx.plan.changes.append(Change("rules", ctx.target, "all", label, str(target_file)))
+        mode = target_file.stat().st_mode & 0o777 if target_file.exists() else 0o644
         ctx.apply.writes.append(
-            TextWrite(
-                target=target_file, text=desired_native, mode=0o644, label="rules.md"
-            )
+            TextWrite(target=target_file, text=rendered, mode=mode, label="rules.md")
         )
 
 
@@ -219,7 +254,10 @@ def _copy_merge(ctx: RenderContext, sources: dict[str, Path]) -> None:
             sections.append(normalize_text(path.read_text(encoding="utf-8")).strip())
         except (OSError, UnicodeError) as exc:
             ctx.conflict(
-                "rules", name, str(path), f"cannot read instruction source: {exc}",
+                "rules",
+                name,
+                str(path),
+                f"cannot read instruction source: {exc}",
                 f"rules:{ctx.target}:{name}",
             )
             continue
@@ -227,7 +265,16 @@ def _copy_merge(ctx: RenderContext, sources: dict[str, Path]) -> None:
     desired = with_newline(desired, preferred_newline(original, ctx.plan.platform))
 
     previous = ctx.previous.get("rules", {})
-    prior = previous.get("file_hash")
+    prior = None if "rules" in ctx.legacy else previous.get("file_hash")
+    if "<!-- SKILLFERRY OWNER" in original:
+        ctx.conflict(
+            "rules",
+            "all",
+            str(target_file),
+            "copy would replace managed blocks",
+            f"rules:{ctx.target}:file",
+        )
+        return
     current = text_hash(original)
     desired_hash = text_hash(desired)
     resolution_id = f"rules:{ctx.target}:file"
@@ -270,7 +317,12 @@ def _copy_merge(ctx: RenderContext, sources: dict[str, Path]) -> None:
     label = "create" if not original else "update"
     ctx.plan.changes.append(Change("rules", ctx.target, "all", label, str(target_file)))
     ctx.apply.writes.append(
-        TextWrite(target=target_file, text=desired, mode=0o644, label="rules.md")
+        TextWrite(
+            target=target_file,
+            text=desired,
+            mode=target_file.stat().st_mode & 0o777 if target_file.exists() else 0o644,
+            label="rules.md",
+        )
     )
 
 
@@ -286,7 +338,7 @@ def plan_rules(ctx: RenderContext) -> None:
         return
 
     sources = _sources(ctx)
-    if not sources:
+    if not sources and (strategy == "copy" or not ctx.previous.get("rules")):
         return
     _secret_conflicts(ctx, sources)
     if any(c.kind == "rules" and c.target == ctx.target for c in ctx.plan.conflicts):

@@ -1,70 +1,38 @@
-# 适配器能力证据矩阵（Adapter Capability Evidence Matrix）
+# 适配器能力矩阵
 
-`skillferry plan` 输出的每个等级都必须有本文件记录的证据支撑。**适配器
-绝不为未测试的行为声称 `native`。** 证据来源：(E1) 作者本人的 macOS 原生
-验收（[acceptance/macos-native.md](../acceptance/macos-native.md)）、(E2)
-作者已发布的 codex-profile-sync 引擎与 codex-sync 脚本、(E3) 官方产品文档
-（下文链接）、(E4) CI 测试套件（形状断言，非产品行为），以及 (E5) 独立的
-Windows 原生验收记录（[acceptance/windows-native.md](../acceptance/windows-native.md)）。
+[English](../AGENT_MATRIX.md) · [0.2.0 验收](../acceptance/release-0.2.0.md)
 
-## 加载路径（各资产落在哪里）
+用下表核对预览中的目标位置。等级说明 skillferry 写入的格式。要确认某次会话是否加载了内容，需要另外观察客户端。
 
-| 目标 | Skills | 全局规则 | MCP（stdio） |
+| 客户端 | Skill 目录 | 全局规则 | 通过标准输入输出通信的 MCP 服务 |
 | --- | --- | --- | --- |
-| Codex | `~/.agents/skills/<name>/`（E1/E5：与 DSH 共享，自动发现） | `~/.codex/AGENTS.md`，标记块分隔（E2：与作者的 `manage-global-agents.py` 同机制） | `~/.codex/config.toml` `[mcp_servers.<name>]` command/args/env（E2/E3：Codex 配置格式） |
-| Claude Code | `~/.claude/skills/<name>/`（E3：[个人 skills 文档](https://code.claude.com/docs/en/skills)） | `~/.claude/CLAUDE.md`，标记块原样渲染（E3：CLAUDE.md 是纯 markdown；Claude 没有受管块概念） | 用户级 `~/.claude.json` `mcpServers`（E3：[MCP 文档](https://code.claude.com/docs/en/mcp)——用户级服务器存储在 `~/.claude.json`）；项目级 `.mcp.json` 不在 v1 管理范围 |
-| DSH | `~/.agents/skills/<name>/`（E1/E5：原生自动加载，已验证） | `$DSH_HOME/AGENTS.md`，标记块（E2：`manage-global-agents.py` 的 dsh 目标） | `$DSH_HOME/profiles/<profile>/cordis.patch.yml`，`dsh-mcp-client` 插入条目（E2：`apply-dsh-mcp.py`；E1/E5：真实 profile 已验证） |
+| Codex | `~/.agents/skills/` | `~/.codex/AGENTS.md` | `~/.codex/config.toml` 的 `mcp_servers` |
+| Claude Code | `~/.claude/skills/` | `~/.claude/CLAUDE.md` | `~/.claude.json` 的 `mcpServers` |
+| DeepSeek Harness（DSH） | `~/.agents/skills/` | `~/.dsh/AGENTS.md` | `~/.dsh/profiles/PROFILE/cordis.patch.yml` |
 
-## 等级推导
+## 自定义位置
 
-### Skills
+- `--home` 指定独立的基础目录，忽略环境中已有的客户端目录和 DSH 配置档。显式指定的客户端参数仍有效。演练时也请单独设置 `SKILLFERRY_STATE_DIR`。
+- `--codex-home` 或 `CODEX_HOME`、`--dsh-home` 或 `DSH_HOME` 分别修改对应的客户端目录。两者仍从基础目录下的共享位置发现 Skill。DSH 按 `--dsh-profile`、`DSH_PROFILE`、`web` 的顺序选择配置档。
+- Claude 按 `--claude-home`、`CLAUDE_CONFIG_DIR`、兼容设置 `CLAUDE_HOME` 的顺序选择目录。目录名为 `.claude` 时，用户文件 `.claude.json` 与目录同级。其他自定义配置目录使用目录内的 `.claude.json`。项目文件 `.mcp.json` 不在管理范围内。升级前请[检查旧配置](UPGRADE.md)。
 
-三个目标都是 `native`。SKILL.md frontmatter（`name`、`description`）是共享
-标准；skillferry 专属字段（`targets`、`version`）会被 Agent 忽略，因此无损。
+## 支持的格式
 
-证据：E1（Codex/DSH）、E3（Claude 个人 skills 目录与 frontmatter 格式）、
-E4（`test_apply_creates_all_three_target_shapes`）。
-
-### 全局规则（策略 × 目标）
-
-| 策略 | Codex | Claude Code | DSH |
+| 资产或策略 | Codex | Claude Code | DSH |
 | --- | --- | --- | --- |
-| `marker`（默认） | `native`（E2） | `translated` — CLAUDE.md 没有受管块概念；块原样追加（E3） | `native`（E2） |
-| `include` | `translated` — 渲染为 AGENTS.md 中的 `@path` 导入 | `translated` — CLAUDE.md 中的 `@path` 导入 | `degraded` — DSH AGENTS.md 的导入行为**未验证** |
-| `copy` | `degraded` — 整体替换 AGENTS.md；未受管内容冲突 | `degraded` | `degraded` |
+| 含 `SKILL.md` 的目录 | 原生 | 原生 | 原生 |
+| `marker` 指令块 | 原生 | 转换 | 原生 |
+| `include` 指令文件引用 | 转换 | 转换 | 有限制 |
+| `copy` 整份指令文件 | 有限制 | 有限制 | 有限制 |
+| 标准输入输出 MCP 服务 | 无秘密引用时原生，否则转换 | 转换 | 转换 |
+| HTTP 或 SSE 服务、扩展 | 手动 | 手动 | 手动 |
 
-### MCP
+标记模式保留受管块外的文字。Claude 收到的是带归属注释的 Markdown。`include` 写入 `@路径` 引用，具体解释取决于客户端。DSH 的导入行为尚未验证。`copy` 可能替换整个文件，确认接管前要检查文件内容。
 
-| 目标 | stdio 等级与备注 | http/sse |
-| --- | --- | --- |
-| Codex | 有秘密时 `translated`（"secret resolved from local env"），否则 `native`；`~/.codex/config.toml` 中小节级所有权 | `manual` |
-| Claude Code | `translated` — 用户级 `.claude.json`；文件以规范化 JSON 格式重写（其余键全部保留）；项目级 `.mcp.json` 不在 v1 管理范围 | `manual` |
-| DSH | `translated` — profile patch 块中的 `dsh-mcp-client` 插件条目 | `manual` |
+Codex 保留无关 TOML 字段和注释。Claude 保留无关键值，重新格式化 JSON。DSH 在每个配置档的一个受管块中加入 `dsh-mcp-client` 条目。一个工作区无法直接覆盖另一工作区管理的块。
 
-证据：Codex 与 DSH 格式为 E2/E1；Claude 的 `.claude.json` `mcpServers`
-形状为 E3；E4 断言渲染出的确切形状。
+## 怎样核验
 
-### 扩展 / 插件
+[适配器契约测试](../../tests/test_adapter_contracts.py)按独立指定的路径检查等级、受保护条目、重复写入、冲突和恢复。[范围测试](../../tests/test_scope.py)将文件一致与调用方提供的加载记录分开核对。Claude 官方的 [Skill 指南](https://code.claude.com/docs/en/skills)和 [MCP 指南](https://code.claude.com/docs/en/mcp)解释了不同配置的作用范围。
 
-v1 中所有目标都是 `manual`。skillferry 声明期望状态（来源 + 固定版本）但
-从不安装或升级扩展。按目标打印操作说明
-（`src/skillferry/adapters/*.py` extension_instructions）。
-
-## 明确不可声称的
-
-- **"Claude Code 原生扫描 `~/.agents/skills/`"** —— 未验证、不声称；Claude
-  skills 渲染到 `~/.claude/skills/`。
-- **"DSH 支持 AGENTS.md 的 `@path` 导入"** —— 未验证；`include` 策略下评为
-  `degraded`。
-- **"任意 http/sse MCP 服务器可自动配置"** —— v1 只渲染 `stdio`；其余一律
-  `manual` 并打印按目标说明。
-- **Windows 上的原生证据** —— 独立 Windows 验收记录已通过 v1 生命周期与
-  DSH 进程检查，明确的跳过项和限制见该记录。`windows-latest` 上的 CI 变绿
-  仍只是自动化形状证据，不能替代原生记录。
-
-## 如何修改一个等级
-
-1. 在 [acceptance/macos-native.md](../acceptance/macos-native.md)（或
-   Windows 记录）中记录新证据：日期、命令、观察到的输出。
-2. 更新本表与适配器的等级函数。
-3. 新增或更新断言渲染形状的回归测试。
+在隔离目录中使用合成服务，分别运行 `codex mcp get NAME --json`、`claude mcp get NAME` 或 `dsh --profile PROFILE --dump-config`，私下核对命令及参数。这一步只能确认配置能被识别。服务是否启动、模型是否调用，以及活动会话是否选择了某个 Skill，需要分别验证。

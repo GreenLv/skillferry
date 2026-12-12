@@ -36,6 +36,8 @@ class RenderContext:
     next_ledger: dict[str, Any] = field(default_factory=dict)
     resolutions: dict[str, str] = field(default_factory=dict)
 
+    legacy: set[str] = field(default_factory=set)
+
     def conflict(self, kind: str, name: str, path: str, reason: str, resolution_id: str) -> None:
         self.plan.conflicts.append(
             Conflict(
@@ -56,7 +58,3 @@ class RenderContext:
         if decision == "overwrite":
             return "overwrite"
         return "conflict"
-
-
-def effective_targets(skill: Skill, ws: Workspace) -> tuple[str, ...]:
-    return skill.targets if skill.targets is not None else ws.skills.default_targets

@@ -7,6 +7,7 @@ what was lost or what the user must do by hand.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -57,7 +58,7 @@ class FileCopy:
 @dataclass(frozen=True)
 class TextWrite:
     target: Path
-    text: str
+    text: str = field(repr=False)
     mode: int
     label: str  # short name used for the backup path and logs
     redact_backup: bool = True
@@ -93,6 +94,18 @@ class SyncPlan:
     manual_steps: dict[str, list[str]] = field(default_factory=dict)
     applies: dict[str, TargetApply] = field(default_factory=dict)
     ledger_changed: bool = False
+    routes: dict[str, dict] = field(default_factory=dict)
+    provenance: dict[str, dict] = field(default_factory=dict)
+    pending: list[str] = field(default_factory=list)
+    commands: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+    observations: dict[Path, tuple | None] = field(default_factory=dict, repr=False)
+    refresh: Callable[[bool], SyncPlan] | None = field(default=None, repr=False, compare=False)
+    resolving: bool = field(default=False, repr=False)
+
+    def observe(self, path: Path) -> None:
+        from .state import snapshot
+
+        self.observations.setdefault(path, snapshot(path))
 
     def public_dict(self) -> dict[str, Any]:
         """JSON-safe plan summary; never contains resolved secret values."""
@@ -106,8 +119,9 @@ class SyncPlan:
             "changes": [asdict(item) for item in self.changes],
             "conflicts": [asdict(item) for item in self.conflicts],
             "warnings": list(self.warnings),
-            "manual_steps": {
-                key: list(value) for key, value in self.manual_steps.items()
-            },
+            "manual_steps": {key: list(value) for key, value in self.manual_steps.items()},
             "ledger_changed": self.ledger_changed,
+            "routes": self.routes,
+            "provenance": self.provenance,
+            "pending_verification": self.pending,
         }

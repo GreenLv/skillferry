@@ -21,7 +21,7 @@ from platformdirs import user_state_path
 
 from .paths import is_linklike
 
-STATE_SCHEMA = 1
+STATE_SCHEMA = 2
 
 
 class StateError(ValueError):
@@ -30,9 +30,12 @@ class StateError(ValueError):
 
 def state_root() -> Path:
     override = os.environ.get("SKILLFERRY_STATE_DIR")
-    if override:
-        return Path(override).expanduser().resolve()
-    return user_state_path("skillferry", appauthor=False)
+    root = (
+        Path(override).expanduser() if override else user_state_path("skillferry", appauthor=False)
+    )
+    if is_linklike(root):
+        raise StateError("state root must not be a link")
+    return root.resolve()
 
 
 def workspace_id(workspace_root: Path) -> str:
@@ -61,22 +64,67 @@ def empty_ledger(workspace_root: Path) -> dict[str, Any]:
 def load_ledger(workspace_root: Path) -> dict[str, Any]:
     identifier = workspace_id(workspace_root)
     path = ledger_file(identifier)
+    if is_linklike(path.parent) or is_linklike(path):
+        raise StateError("unsafe ledger path")
     if not path.exists():
         return empty_ledger(workspace_root)
-    if is_linklike(path):
-        raise StateError(f"ledger may not be a symlink or junction: {path}")
+    data = read_ledger(path)
+    if data["workspace_root"] != str(workspace_root.resolve()):
+        raise StateError("ledger does not match this workspace")
+    return data
+
+
+def read_ledger(path: Path) -> dict[str, Any]:
+    """Validate both local and peer ownership data before relying on its claims."""
+    if is_linklike(path) or is_linklike(path.parent):
+        raise StateError("unsafe ledger path")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise StateError(f"cannot read ledger {path}: {exc}") from exc
+    except (OSError, ValueError) as exc:
+        raise StateError("cannot read ownership ledger") from exc
     if (
-        data.get("schema_version") != STATE_SCHEMA
-        or data.get("workspace_id") != identifier
+        not isinstance(data, dict)
+        or type(data.get("schema_version")) is not int
+        or data["schema_version"] not in (1, STATE_SCHEMA)
+        or not isinstance(data.get("workspace_root"), str)
+        or data.get("workspace_id") != path.stem
+        or not isinstance(data.get("targets"), dict)
     ):
-        raise StateError(f"ledger does not match this workspace: {path}")
-    if not isinstance(data.get("targets"), dict):
-        raise StateError(f"ledger targets must be an object: {path}")
+        raise StateError("invalid ownership ledger")
+    if data["schema_version"] == 1:
+        data["targets"] = {target: {"legacy": entry} for target, entry in data["targets"].items()}
+    for entry in data["targets"].values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("locations", {}), dict):
+            raise StateError("invalid ledger destination")
+        for kind, locations in entry.get("locations", {}).items():
+            if not isinstance(locations, dict):
+                raise StateError("invalid ledger locations")
+            for records in locations.values():
+                _check_records(kind, records)
+        if not isinstance(entry.get("legacy", {}), dict):
+            raise StateError("invalid legacy ledger")
+        for kind, records in entry.get("legacy", {}).items():
+            _check_records(kind, records)
     return data
+
+
+def _check_records(kind: str, records: dict) -> None:
+    if not isinstance(records, dict):
+        raise StateError("invalid ledger records")
+    if kind in ("skills", "mcp", "extensions") and any(
+        not isinstance(record, dict) for record in records.values()
+    ):
+        raise StateError("invalid ledger entry")
+    if kind == "skills" and any(
+        not isinstance(record, dict) for files in records.values() for record in files.values()
+    ):
+        raise StateError("invalid ledger file")
+    if kind == "mcp" and any(
+        not isinstance(record.get("env_refs", {}), dict)
+        or not all(isinstance(v, str) for v in record.get("env_refs", {}).values())
+        for record in records.values()
+    ):
+        raise StateError("invalid ledger references")
 
 
 def ledger_target(ledger: dict[str, Any], target: str) -> dict[str, dict[str, Any]]:
@@ -86,14 +134,17 @@ def ledger_target(ledger: dict[str, Any], target: str) -> dict[str, dict[str, An
     return entries
 
 
-def save_ledger(ledger: dict[str, Any]) -> Path:
+def ledger_bytes(ledger: dict[str, Any]) -> bytes:
+    return (json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def save_ledger(ledger: dict[str, Any], *, expected: tuple | None) -> Path:
     path = ledger_file(str(ledger["workspace_id"]))
-    payload = (json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    payload = ledger_bytes(ledger)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_bytes(payload)
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, path)
+    from .io_ops import _atomic_write
+
+    _atomic_write(path, payload, 0o600, expected=expected)
     return path
 
 
@@ -119,3 +170,41 @@ def executable(path: Path) -> bool:
 
 def file_record(path: Path) -> dict[str, Any]:
     return {"hash": file_hash(path), "executable": executable(path)}
+
+
+def snapshot(path: Path) -> tuple | None:
+    """Transient confirmation guard. Never serialize content digests of runtime configs."""
+    if is_linklike(path):
+        raise StateError(f"unsafe link or junction: {path.name}")
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise StateError(f"expected regular file: {path.name}")
+    return file_hash(path), stat.S_IMODE(path.stat().st_mode)
+
+
+def bound_records(entry: dict, locations: dict[str, Path]) -> tuple[dict, set[str]]:
+    """v1 lacks destination identity. Its records can never authorize silent replacement."""
+    result = {}
+    legacy = set()
+    for kind, path in locations.items():
+        records = entry.get("locations", {}).get(kind, {}).get(str(path))
+        if records is None and kind in entry.get("legacy", {}):
+            records = entry["legacy"][kind]
+            legacy.add(kind)
+        result[kind] = records or {}
+    return result, legacy
+
+
+def bind(entry: dict, locations: dict[str, Path], updates: dict) -> dict:
+    from copy import deepcopy
+
+    result = deepcopy(entry)
+    for kind, value in updates.items():
+        if kind not in locations:
+            continue
+        result.setdefault("locations", {}).setdefault(kind, {})[str(locations[kind])] = value
+        result.get("legacy", {}).pop(kind, None)
+    if not result.get("legacy"):
+        result.pop("legacy", None)
+    return result

@@ -6,12 +6,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "skillferry"
-version = "0.1.0"
-description = "Portable agent workspace: render skills, rules, and MCP templates across Codex, Claude Code, and DeepSeek Harness without copying secrets."
+dynamic = ["version"]
+description = "Preview and sync selected skills, rules, and MCP templates across Codex, Claude Code, and DeepSeek Harness."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
-authors = [{ name = "Gerui Lv" }]
+authors = [{ name = "skillferry contributors" }]
 keywords = ["codex", "claude", "skills", "mcp", "sync", "agents", "portable"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -48,6 +48,22 @@ Documentation = "https://github.com/GreenLv/skillferry/tree/main/docs"
 
 [project.scripts]
 skillferry = "skillferry.cli:main"
+
+[tool.hatch.version]
+path = "src/skillferry/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src/skillferry",
+  "/examples/starter-workspace",
+  "/skills",
+  "/scripts",
+  "/tests",
+  "/README.md",
+  "/README.zh-CN.md",
+  "/LICENSE",
+  "/pyproject.toml",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/skillferry"]

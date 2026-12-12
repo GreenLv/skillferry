@@ -1,7 +1,7 @@
 """DeepSeek Harness (DSH) adapter.
 
-Skills land in ``~/.agents/skills/<name>`` (the shared skill root DSH natively
-auto-loads — verified on the author's macOS and Windows setups). MCP servers
+Skills use the shared discovery directory documented in the adapter matrix.
+MCP servers
 become ``dsh-mcp-client`` plugin insert entries inside one marker-delimited
 block of ``$DSH_HOME/profiles/<profile>/cordis.patch.yml``; everything outside
 that block is preserved byte-for-byte, and a handwritten entry that would
@@ -19,29 +19,28 @@ from typing import Any
 from ..models import Change, TextWrite
 from ..paths import is_linklike
 from ..workspace import Extension, ServerSpec, WorkspaceError
-from .base import Adapter, TargetEnv, mcp_entry_decision, mcp_removal_decision
+from .base import Adapter, TargetEnv
+from .table import reconcile_services
 
 BEGIN_MARKER = "# >>> BEGIN SKILLFERRY DSH MCP >>>"
 END_MARKER = "# <<< END SKILLFERRY DSH MCP <<<"
 PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 INSERT_ID_RE = re.compile(r"^    - id: (mcp-[A-Za-z0-9_-]+)\s*$")
-SERVER_NAME_RE = re.compile(r"^\s+serverName: ([A-Za-z0-9_-]+)\s*$")
+SERVER_NAME_RE = re.compile(r'^\s+serverName: "?([A-Za-z0-9_-]+)"?\s*$')
 COMMAND_RE = re.compile(r'^\s+command: ("(?:[^"\\]|\\.)*")\s*$')
 ARGS_RE = re.compile(r"^\s+args: (\[.*\])\s*$")
-ENV_KEY_RE = re.compile(r'^\s+([A-Za-z_][A-Za-z0-9_]*): ("(?:[^"\\]|\\.)*")\s*$')
+ENV_KEY_RE = re.compile(r'^\s+"?([A-Za-z_][A-Za-z0-9_]*)"?\s*:\s*("(?:[^"\\]|\\.)*")\s*$')
 
 
-def _canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
-
-def _entry_lines(server: ServerSpec, resolved: dict[str, str]) -> list[str]:
+def _entry_lines(
+    server: ServerSpec, resolved: dict[str, str], *, legacy: bool = False
+) -> list[str]:
     lines = [
         "- insert:",
         f"    - id: mcp-{server.name}",
         "      name: '@deepseek-ai/dsh-mcp-client'",
         "      config:",
-        f"        serverName: {server.name}",
+        f"        serverName: {server.name if legacy else json.dumps(server.name)}",
         "        transport: stdio",
         f"        command: {json.dumps(server.command)}",
         f"        args: {json.dumps(list(server.args))}",
@@ -49,17 +48,17 @@ def _entry_lines(server: ServerSpec, resolved: dict[str, str]) -> list[str]:
     if resolved:
         lines.append("        env:")
         for key, value in sorted(resolved.items()):
-            lines.append(f"          {key}: {json.dumps(value)}")
+            lines.append(f"          {key if legacy else json.dumps(key)}: {json.dumps(value)}")
     lines.append("        failOnStartupError: false")
     return lines
 
 
 def desired_block_text(
-    servers: list[ServerSpec], resolved: dict[str, dict[str, str]]
+    servers: list[ServerSpec], resolved: dict[str, dict[str, str]], *, legacy: bool = False
 ) -> str:
     entries: list[str] = []
     for server in sorted(servers, key=lambda item: item.name):
-        entries.extend(_entry_lines(server, resolved.get(server.name, {})))
+        entries.extend(_entry_lines(server, resolved.get(server.name, {}), legacy=legacy))
     return "\n".join([BEGIN_MARKER, *entries, END_MARKER]) + "\n"
 
 
@@ -166,7 +165,7 @@ class DshAdapter(Adapter):
 
     def skill_dir(self, env: TargetEnv) -> Path:
         raw = env.home / ".agents" / "skills"
-        if is_linklike(raw):
+        if is_linklike(raw.parent) or is_linklike(raw):
             raise ValueError(f"skills target may not be a symlink or junction: {raw}")
         return raw.resolve()
 
@@ -176,14 +175,14 @@ class DshAdapter(Adapter):
     def managed_roots(self, env: TargetEnv) -> list[Path]:
         return [env.dsh_home, env.home / ".agents"]
 
-    def _patch_target(self, env: TargetEnv) -> Path:
+    def mcp_file(self, env: TargetEnv) -> Path:
         if not PROFILE_NAME_RE.fullmatch(env.dsh_profile):
             raise ValueError(
                 "DSH profile must be one directory name of letters, digits, dot, "
                 "underscore, or hyphen, starting with a letter or digit"
             )
         target = env.dsh_home / "profiles" / env.dsh_profile / "cordis.patch.yml"
-        codex_home = (Path.home() / ".codex").resolve()
+        codex_home = env.codex_home
         if target.resolve() == codex_home or codex_home in target.resolve().parents:
             raise ValueError("refusing to target Codex-owned configuration")
         return target
@@ -200,7 +199,7 @@ class DshAdapter(Adapter):
             return "manual", (f"transport '{server.transport}' is not auto-rendered",)
         notes = ["inserted as dsh-mcp-client entries in the profile cordis.patch.yml"]
         if server.env:
-            return "translated", ("secret resolved from local env", *notes)
+            return "translated", ("secret references resolved at apply", *notes)
         return "translated", tuple(notes)
 
     def grade_extension(self, extension: Extension) -> tuple[str, tuple[str, ...]]:
@@ -225,181 +224,82 @@ class DshAdapter(Adapter):
     def mcp_plan_all(
         self, ctx, servers: list[ServerSpec], next_state: dict[str, dict[str, Any]]
     ) -> None:
-        from ..render.mcp import resolved_env  # local import avoids a cycle
-
-        env: TargetEnv = ctx.env
-        try:
-            target = self._patch_target(env)
-        except ValueError as exc:
-            for server in servers:
-                ctx.conflict(
-                    "mcp", server.name, str(exc), str(exc), f"mcp:{ctx.target}:{server.name}"
-                )
-            return
-        if is_linklike(target) or (target.exists() and not target.is_file()):
-            for server in servers:
-                ctx.conflict(
-                    "mcp",
-                    server.name,
-                    str(target),
-                    "target is a symlink or non-file",
-                    f"mcp:{ctx.target}:{server.name}",
-                )
-            return
-
-        if target.exists():
-            with target.open("r", encoding="utf-8", newline="") as handle:
-                original = handle.read()
-        else:
-            original = ""
-        resolved_map: dict[str, dict[str, str]] = {}
-        for server in servers:
-            resolved = resolved_env(ctx, server)
-            if resolved is None:
-                return  # conflict already recorded
-            resolved_map[server.name] = resolved
-        desired = desired_block_text(servers, resolved_map) if servers else ""
-
+        target = self.mcp_file(ctx.env)
+        original = target.read_bytes().decode("utf-8") if target.exists() else ""
         lines = original.splitlines(keepends=True)
         try:
             begin, end = _block_spans(lines)
         except WorkspaceError as exc:
-            ctx.conflict("mcp", "all", str(target), str(exc), f"mcp:{ctx.target}:all")
+            ctx.conflict("mcp", "all", str(target), str(exc), f"mcp:{ctx.target}:block")
             return
-        newline = _preferred_newline(original, env.platform)
-        rendered_block = _with_newline(desired, newline)
-
-        if begin is not None:
-            outside = lines[:begin] + lines[end + 1 :]
-            merged = "".join(lines[:begin]) + rendered_block + "".join(lines[end + 1 :])
-            current_block = "".join(lines[begin : end + 1])
-        else:
-            outside = lines
-            current_block = ""
-            separator = ""
-            if original and not original.endswith(("\n", "\r")):
-                separator += newline
-            if original and not original.endswith((newline + newline, "\n\n", "\r\n\r\n")):
-                separator += newline
-            merged = original + separator + rendered_block
-
-        for server in servers:
-            collision = re.compile(rf"id:\s*mcp-{re.escape(server.name)}\b")
-            for line in outside:
-                if collision.search(line):
-                    ctx.conflict(
-                        "mcp",
-                        server.name,
-                        str(target),
-                        f"a handwritten mcp-{server.name} entry exists outside the managed block",
-                        f"mcp:{ctx.target}:{server.name}",
-                    )
-                    return
-
+        prefix = "".join(lines[:begin]) if begin is not None else original
+        suffix = "".join(lines[end + 1 :]) if end is not None else ""
+        current = "".join(lines[begin : end + 1]) if begin is not None else ""
         prior = ctx.previous.get("mcp", {})
-        known = {server.name for server in servers} | set(prior)
-        parsed = _parse_current_block(current_block, known) if current_block else {}
-        if current_block and parsed is None:
-            decision = ctx.resolve(f"mcp:{ctx.target}:block")
-            if decision != "overwrite":
+        known = set(prior) | {server.name for server in servers}
+        for name in sorted(known):
+            collision = re.compile(
+                rf"""(?:\bid:\s*['"]?mcp-|\bserverName:\s*['"]?){re.escape(name)}(?![\w-])"""
+            )
+            if collision.search(prefix + suffix):
+                ctx.conflict(
+                    "mcp",
+                    name,
+                    str(target),
+                    f"handwritten entry for {name} outside managed block",
+                    f"mcp:dsh:{name}",
+                )
+                return
+
+        parsed = _parse_current_block(current, set(prior)) if current else {}
+        table = {}
+        for identifier, item in (parsed or {}).items():
+            name = identifier.removeprefix("mcp-")
+            if name not in known or item["server"] != name or item["command"] is None:
+                parsed = None
+                break
+            table[name] = {k: item[k] for k in ("command", "args", "env")}
+        normalized = current.replace("\r\n", "\n")
+        legacy = (
+            _render_table(table) != normalized and _render_table(table, legacy=True) == normalized
+        )
+        unexpected = parsed is None or (not legacy and _render_table(table) != normalized)
+        if unexpected:
+            if ctx.resolve("mcp:dsh:block") != "overwrite":
                 ctx.conflict(
                     "mcp",
                     "all",
                     str(target),
-                    "managed DSH MCP block was hand-edited beyond the recognized shape",
-                    f"mcp:{ctx.target}:block",
+                    "unrecognized or edited DSH MCP block",
+                    "mcp:dsh:block",
                 )
                 return
-        unexpected = set(parsed or {}) - {f"mcp-{name}" for name in known}
-        if unexpected and ctx.resolve(f"mcp:{ctx.target}:block") != "overwrite":
-            ctx.conflict(
-                "mcp",
-                "all",
-                str(target),
-                "managed DSH MCP block contains unregistered entries: "
-                + ", ".join(sorted(unexpected)),
-                f"mcp:{ctx.target}:block",
-            )
+            table.clear()
+        changed = reconcile_services(ctx, target, servers, next_state, table, typed=False)
+        for name in table.keys() - next_state.keys():
+            next_state[name] = {"adopted": True}
+        if not changed and not unexpected and not legacy:
             return
-
-        kept_local = False
-        for server in servers:
-            entry = (parsed or {}).get(f"mcp-{server.name}")
-            current_values: dict | None = None
-            current_env: dict[str, str] = {}
-            if entry is not None:
-                current_values = {
-                    "command": entry["command"],
-                    "args": list(entry["args"]),
-                }
-                current_env = {
-                    str(key): str(value) for key, value in entry["env"].items()
-                }
-            prior_entry = prior.get(server.name, {})
-            action, next_entry = mcp_entry_decision(
-                ctx,
-                name=server.name,
-                path=str(target),
-                current_values=current_values,
-                source_values={"command": server.command, "args": list(server.args)},
-                current_env=current_env,
-                resolved_env=resolved_map[server.name],
-                env_refs=dict(server.env),
-                prior=prior_entry,
-                workspace_root=ctx.ws.root,
-            )
-            if action == "conflict":
-                return
-            if action == "adopt-local":
-                kept_local = True
-                next_state[server.name] = next_entry
-                continue
-            next_state[server.name] = next_entry
-
-        desired_names = {server.name for server in servers}
-        for name in sorted(set(prior) - desired_names):
-            entry = (parsed or {}).get(f"mcp-{name}")
-            current_values: dict | None = None
-            current_env: dict[str, str] = {}
-            if entry is not None:
-                current_values = {
-                    "command": entry["command"],
-                    "args": list(entry["args"]),
-                }
-                current_env = {
-                    str(key): str(value) for key, value in entry["env"].items()
-                }
-            action = mcp_removal_decision(
-                ctx,
-                name=name,
-                path=str(target),
-                current_values=current_values,
-                current_env=current_env,
-                prior=prior[name],
-                workspace_root=ctx.ws.root,
-            )
-            if action in ("delete", "absent"):
-                next_state.pop(name, None)
-            elif action == "keep":
-                kept_local = True
-                next_state[name] = {
-                    "values": current_values or prior[name].get("values", {}),
-                    "env_refs": {},
-                    "adopted": True,
-                    "env_count": len(current_env),
-                }
-            else:
-                return
-
-        if merged != original and not kept_local:
-            label = "create" if not current_block else "update"
+        newline = _preferred_newline(original, ctx.env.platform)
+        block = _with_newline(_render_table(table), newline)
+        if begin is None and prefix and block and not prefix.endswith(("\r", "\n")):
+            prefix += newline
+        merged = prefix + block + suffix
+        if merged != original:
+            label = "create" if not current else "update"
             ctx.plan.changes.append(Change("mcp", ctx.target, "all", label, str(target)))
-            mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
             ctx.apply.writes.append(
-                TextWrite(target=target, text=merged, mode=mode, label="cordis.patch.yml")
+                TextWrite(target=target, text=merged, mode=0o600, label="cordis.patch.yml")
             )
-        elif merged != original:
-            ctx.plan.warnings.append(
-                f"mcp:{ctx.target}: DSH MCP block not written because one or more "
-                "entries were kept local; re-run after resolving them"
-            )
+
+
+def _render_table(table: dict, *, legacy: bool = False) -> str:
+    if not table:
+        return ""
+    servers = [
+        ServerSpec(name, fields["command"], tuple(fields.get("args", [])), {}, "stdio", None)
+        for name, fields in table.items()
+    ]
+    return desired_block_text(
+        servers, {name: fields.get("env", {}) for name, fields in table.items()}, legacy=legacy
+    )

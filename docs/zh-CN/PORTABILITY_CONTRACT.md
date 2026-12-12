@@ -1,82 +1,52 @@
-# 可移植性契约（Portability Contract）
+# 同步会改变什么
 
-`skillferry plan` 是一份承诺，不是一个进度条：对每项资产、每个目标，它都
-输出等级与损失说明，所以"已应用（applied）"永远不会掩盖"已转译、但丢了
-点什么"。本文档就是这份契约。
+[English](../PORTABILITY_CONTRACT.md) · [升级与恢复](UPGRADE.md)
 
-## 等级
+工作区保存源文件，目标是 Codex 等客户端。`plan` 读取工作区、选定的目标文件和私有所有权账本，只列出拟执行的变更。`apply` 获得写锁后会重新生成计划，再更新相关文件。
 
-| 等级 | 含义 |
-| --- | --- |
-| `native` | 以目标自身的格式与位置渲染，加载时无需转换。必须要有已验证的加载证据（[AGENT_MATRIX](AGENT_MATRIX.md)）。 |
-| `translated` | 可用，但目标格式与中性格式不同；备注精确说明转换了什么（例如 "secret resolved from local env"、"block appended verbatim"）。 |
-| `degraded` | 可用，但有已知限制或未验证的行为；备注会说明。 |
-| `manual` | skillferry 打印按目标的手工步骤，由用户执行。 |
-| `unsupported` | 对该目标不适用（例如没有规则文件的目标）。 |
+## 选择 Skill
 
-`plan` 输出示例：
+`--target` 选择客户端。`--skill` 选择指定 Skill 及其逐层依赖，跳过全局规则、服务和扩展。两个选项都可重复使用。省略 `--skill` 会检查整个目标，包括源码已经移除的受管文件。按名称选择时必须仍有源码。如果只想撤下一项，请先暂停它，再决定是否移除源码。
 
-```
-SKILL release-checklist
-  codex   native
-  claude  native
-  dsh     native
-MCP github
-  codex   translated   secret resolved from local env
-  claude  translated   secret resolved from local env
-  dsh     translated   inserted as dsh-mcp-client entries in the profile cordis.patch.yml
+```toml
+[skills.routes.write-report]
+targets = ["codex", "claude"]
+requires = ["format-tables"]
+paused = false
 ```
 
-## workspace 在构造上目标中立
+逐项配置优先于 Skill 文件头中的同名 `targets` 或 `requires`。未声明目标时采用 `skills.default_targets`。依赖必须存在并在同一目标上启用。依赖缺失、成环、暂停或与目标不兼容都会停止规划，并显示出错的依赖链。共同依赖先于使用它的 Skill 安装，同一路径只写一次。
 
-- workspace 里没有任何路径是某个 Agent 的路径；每个适配器自行声明落盘
-  目录（[AGENT_MATRIX](AGENT_MATRIX.md)）。
-- workspace 里没有任何值是秘密；MCP env 值必须是 `secret:env/NAME` /
-  `secret:file/PATH` 引用，由 schema 层强制。
-- 任何机器本地事实（路径、主机名、凭据、会话状态）都不属于提交进 Git 的
-  目录树；`workspace.local.toml` 是唯一的本地逃生口，已被 gitignore 并从
-  导出中排除。
+设置 `paused = true` 后预览并应用，只撤下能安全移除的受管副本。仍有活跃依赖方时会阻止暂停。删除该字段或改为 `false` 即可安装最新源码。如果另一使用方仍需保留共享文件，单独选择部分目标无法更新它。此时请一并选择相关目标。Codex 和 DSH 可能发现同一目录中的文件，目标设置无法隔离两者的可见范围。
 
-## Overlay 合并顺序
+## 锁定版本
 
-`base < overlays/target/<t> < overlays/platform/<p> < overlays/host/<h> < workspace.local.toml`
+查看 Skill 文件头的 `version`，运行 `skillferry digest NAME`，将版本和 64 位小写十六进制 `sha256` 一起写入逐项配置。源码缺失、版本或摘要不匹配都会停止规划。回退时同时恢复旧源码和旧配置。整个过程无需下载。
 
-语义：字典深合并；**列表整体替换**（平台列表不会追加到 base 列表）。
-`plan` 展示合并后的值；每个值的来源都记录在 workspace 溯源图
-（provenance map）中，并在合并改变某个值时浮出。两个声明来源写入同一个
-目标路径是冲突，绝不是静默的"后写者胜"。
+摘要只计算可安装文件。相对路径用 `/` 分隔，按 UTF-8 字节排序。对每个文件依次把路径字节和原始文件字节输入 SHA-256，每段数据前加上 8 字节大端无符号长度。换行会影响结果。可执行权限单独核对。排除的缓存和构建产物不参与计算。
 
-## 所有权与冲突规则
+## 配置合并
 
-对每个受管文件/小节/块，本地状态账本记录 skillferry 上次写入的内容
-（明文、非秘密记录：文件哈希、值、秘密**引用**——绝不记录解析后的值）。
+工作区格式版本 1 以 `workspace.toml` 为基础，依次应用目标、平台、可选的主机配置和 `workspace.local.toml`。表按字段递归合并，后出现的列表整体替换旧列表。MCP 服务先读取指定注册表，再应用注册表中的当前 `platform` 设置，最后应用工作区合并后的覆盖配置。显式指定的注册表和扩展清单必须存在。服务的局部覆盖不能改写清单路径。可在 `provenance` 中查看配置来自哪些层。
 
-| 情形 | 行为 |
+## 处理冲突
+
+工作区按目标和实际路径记录它管理的文件、指令块和服务条目。切换目录或 DSH 配置档会保留旧位置。已有副本完全相同时可以登记而不重写。受管项仍与上次记录一致时，源码变更可以触发更新或移除。只有最后一个使用方退出才可删除共享文件。其他工作区无法接管带所有者标记的规则块或已登记的同名 MCP 服务。DSH 补丁使用一个整体管理的区块。
+
+遇到普通内容冲突，先核对预览中的路径和编号。执行 `skillferry apply --resolve ID=overwrite` 表示采用工作区版本或确认移除。`ID=adopt` 和同义的 `ID=keep-local` 在本次决定中保留现有内容，不会设为永久例外。再次应用前请检查预览。移除时也可用它们留下不再受管的本地副本。受保护名称、非法路径、秘密来源缺失、传输方式不兼容或归属其他工作区时，需要先解决具体原因。
+
+## 判断结果
+
+| 命令 | 退出码 |
 | --- | --- |
-| 目标缺失 | `create` |
-| 目标与源一致 | `adopt`（首次）/ 无变化 |
-| 源变更、目标仍与账本一致 | `update` |
-| 目标与账本和源都不同（本地改动） | `conflict` → exit 3 |
-| 目标存在、未登记、与源不同 | `conflict` → exit 3 |
-| 源被删除、目标仍与账本一致 | `delete` |
-| 与生成的条目同名的手写条目（如 DSH `mcp-<name>`） | `conflict` → exit 3 |
+| `plan` | 成功预览返回 0，包括有待处理的变更。有冲突返回 3。 |
+| `apply` | 成功或无需变更返回 0。未解决的冲突返回 3，包括核验秘密值时发现的冲突。 |
+| `doctor` | 没有已知变更返回 0，有待处理的变更返回 2，冲突返回 3。使用 `--strict` 时，若没有已知冲突但秘密值待核验则返回 1。 |
+| `status` | 成功生成报告返回 0。请查看其中的变更和冲突。 |
+| 以上四项 | 运行或配置出错返回 1。自动化调用使用 `--json`，应用时另加 `--yes`。 |
 
-每个冲突都带稳定的 `--resolve` id，决策为 `adopt`（把本地内容登记为基准）、
-`overwrite`（强制用源覆盖）、`keep-local`（adopt 的别名，语义更明确）。
+预览只检查秘密引用的格式与来源可用性。`pending_verification` 列出仍需比较实际值的字段。`apply` 获得写锁后，在备份前解析这些值。轮换后若无法通过原引用确认旧值，需要显式处理冲突。详见[威胁模型](THREAT_MODEL.md)。
 
-## 秘密处理契约
+[适配器能力矩阵](AGENT_MATRIX.md)解释原生格式（`native`）、转换（`translated`）、限制已知（`degraded`）、手动处理（`manual`）和不支持（`unsupported`）。`doctor --json` 分别报告文件状态、Skill 依赖、MCP 命令查找结果、客户端是否可用以及加载证据。找到可执行文件不会运行它。
 
-- 引用**只在 apply 时**、在本地机器上、从进程环境或本地文件解析。
-- 秘密源缺失在写入任何东西之前就是一个冲突。
-- 报告、JSON 输出、日志与可共享导出只含引用，绝不含解析后的值。
-- 备份：原始副本（用于精确回滚）+ 脱敏副本（供人工查看），都仅存本地并带
-  受限权限。
-- "源变更"与"本地改动"的区分基于先前记录的引用在本机重新解析：上游新增
-  一个秘密键是 `update`，而手工改动一个值则是 `conflict`
-  （`test_source_change_is_update_not_conflict`、`test_local_edit_is_conflict`）。
-
-## 退出码
-
-`0` 同步 · `1` 出错 · `2` 可安全应用的漂移（`apply` 会修复）· `3` 冲突需
-人工决策。`doctor` 使用全部四种；`plan` 在冲突时返回 `3`（不写任何东西）；
-`apply` 在冲突时返回 `3`（不写任何东西）。
+已有独立观察结果时，可以用 `doctor --load-evidence FILE` 读取 JSON。顶层 `schema_version` 为 `1`，`loaded` 数组每项包含 `target`、`skill` 和观察到的 `sha256`。摘要和文件均一致时显示 `reported-loaded`，不一致时为 `stale`，没有观察记录时为 `unknown`。记录由调用者提供，无法证明当前具体会话正在使用该 Skill。

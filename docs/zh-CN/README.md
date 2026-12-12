@@ -9,21 +9,20 @@
 | 评估是否采用 skillferry 的新用户 | [README.zh-CN.md](../../README.zh-CN.md) → [可移植性契约](PORTABILITY_CONTRACT.md) → [与现有工具对比](COMPARISON.md) |
 | 安全评审 / 谨慎用户 | [安全威胁模型](THREAT_MODEL.md) → [SECURITY.zh-CN.md](../../SECURITY.zh-CN.md) → 英文验收记录 |
 | 贡献者 / 适配器作者 | [CONTRIBUTING.zh-CN.md](../../CONTRIBUTING.zh-CN.md) → [适配器能力矩阵](AGENT_MATRIX.md) |
+| 开发者 / 测试人员 | [开发计划](DEVELOPMENT_PLAN.md) → 查找 0.2.0 任务、依赖和验收条件 |
 
 ## 文档清单
 
 | 文档 | 内容 |
 | --- | --- |
-| [PORTABILITY_CONTRACT.md](PORTABILITY_CONTRACT.md) 可移植性契约 | 五个等级的含义、overlay 合并顺序、所有权与冲突规则、秘密处理、退出码 |
-| [THREAT_MODEL.md](THREAT_MODEL.md) 安全威胁模型 | 资产与信任边界、设计上拒绝的九类威胁、v1 已承认的限制、范围外事项 |
+| [PORTABILITY_CONTRACT.md](PORTABILITY_CONTRACT.md) 可移植性契约 | 五个等级的含义、配置合并顺序、所有权与冲突规则、秘密处理、退出码 |
+| [THREAT_MODEL.md](THREAT_MODEL.md) 安全威胁模型 | 私有数据、导出检查、权限与恢复边界 |
 | [AGENT_MATRIX.md](AGENT_MATRIX.md) 适配器能力矩阵 | 各目标的资产落点（加载路径），以及每个等级背后的证据 |
 | [COMPARISON.md](COMPARISON.md) 与现有工具对比 | 实测的生态对比；对竞品哪些能写、哪些不能写 |
-| [发布验收记录](../acceptance/release-0.1.0.md) | 0.1.0 的发布身份、门禁结果、发布后回读与证据边界 |
-| [英文验收记录](../acceptance/macos-native.md) | macOS 真机完整演练的证据记录 |
-| [英文验收记录](../acceptance/windows-native.md) | Windows 真机完整演练的证据记录 |
+| [升级与恢复](UPGRADE.md) | 升级前检查旧配置，按清单恢复文件和账本 |
+| [旧格式迁移](MIGRATION.md) | 从配置包生成工作区草稿 |
+| [0.2.0 发布说明](../releases/0.2.0.md) | 功能变化和升级注意事项 |
+| [0.2.0 验收记录](../acceptance/release-0.2.0.md) | 按任务核对测试依据、安装包与平台范围 |
+| [0.1.0 历史记录](../acceptance/release-0.1.0.md) | 查阅上一个版本的发布与验证结果 |
 
-验收记录刻意保持英文：它们是带时间戳的命令实录与机器证据，不是需要翻译的叙述性文字。
-
-## 英文原版
-
-每个核心中文文档在 `docs/` 下都有同名英文版，两种语言共享同一组产品事实。验收记录保留英文原始证据；更新历史另见根目录的 [CHANGELOG.zh-CN.md](../../CHANGELOG.zh-CN.md)。若两种语言出现事实差异，应回到实现和验收记录核对，并欢迎提交 issue。
+验收记录以英文维护。另见[英文文档](../README.md)和[更新日志](../../CHANGELOG.zh-CN.md)。

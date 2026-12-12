@@ -10,27 +10,16 @@ patterns instead of skill files. Run it before every commit and in CI:
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import stat
+import subprocess
 import sys
 from pathlib import Path
 
-SKIP_DIRS = {
-    ".git",
-    ".venv",
-    "venv",
-    "build",
-    "dist",
-    "__pycache__",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".mypy_cache",
-    "state",
-    "backups",
-    "secrets",
-}
-SKIP_SELF_SUFFIX = "scripts/audit_public_tree.py"
-SKIP_NAMES = {".DS_Store", "Thumbs.db"}
 FORBIDDEN_NAMES = {
+    ".DS_Store",
+    "Thumbs.db",
     "auth.json",
     "history.jsonl",
     ".codex-global-state.json",
@@ -38,10 +27,30 @@ FORBIDDEN_NAMES = {
     "credentials.json",
     "workspace.local.toml",
     "sync.toml",
+    ".env",
+    ".netrc",
+    ".pypirc",
+    ".npmrc",
+    ".git-credentials",
+    ".claude.json",
+    "restore.json",
 }
-FORBIDDEN_SUFFIXES = (".sqlite", ".sqlite-shm", ".sqlite-wal", ".secret", ".key", ".pem")
+FORBIDDEN_NAMES = frozenset(n.casefold() for n in FORBIDDEN_NAMES)
+FORBIDDEN_SUFFIXES = (
+    ".sqlite",
+    ".sqlite-shm",
+    ".sqlite-wal",
+    ".sqlite3",
+    ".db",
+    ".secret",
+    ".key",
+    ".pem",
+    ".local.toml",
+    ".pfx",
+    ".p12",
+)
 PATTERNS = {
-    "macOS user-specific absolute path": re.compile(r"/Users/[A-Za-z0-9._-]+/"),
+    "Unix user-specific absolute path": re.compile(r"/(?:Users|home)/[^/\\\s<>]+/"),
     "Windows user-specific absolute path": re.compile(r"[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\"),
     "email address": re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I),
     "OpenAI-style API key": re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
@@ -53,12 +62,35 @@ PATTERNS = {
 }
 
 
+def linked(path: Path) -> bool:
+    return path.is_symlink() or (
+        os.name == "nt"
+        and bool(os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    )
+
+
 def iter_files(root: Path):
-    for path in sorted(root.rglob("*")):
-        if any(part in SKIP_DIRS for part in path.relative_to(root).parts):
-            continue
-        if path.is_file():
+    if (root / ".git").exists():
+        names = subprocess.check_output(
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
+        for name in sorted(set(os.fsdecode(names).split("\0")) - {""}):
+            path = root / name
+            if any(
+                linked(root / parent)
+                for parent in path.relative_to(root).parents
+                if (root / parent).exists() or (root / parent).is_symlink()
+            ):
+                raise ValueError("linked path in tracked input")
+            if path.exists() or path.is_symlink():
+                yield path
+        return
+    # A clean export has no VCS ignore rules. Inspect every delivered file.
+    for path in sorted(root.iterdir()):
+        if linked(path) or not path.is_dir():
             yield path
+        else:
+            yield from iter_files(path)
 
 
 def main() -> int:
@@ -71,13 +103,12 @@ def main() -> int:
 
     for path in iter_files(root):
         relative = path.relative_to(root)
-        if path.name in SKIP_NAMES:
+        if linked(path) or not path.is_file():
+            findings.append(f"{relative}: links and irregular files are forbidden")
             continue
-        if relative.as_posix().endswith(SKIP_SELF_SUFFIX):
-            continue
-        if path.name in FORBIDDEN_NAMES:
+        if path.name.casefold() in FORBIDDEN_NAMES or path.name.casefold().startswith(".env."):
             findings.append(f"{relative}: forbidden private/runtime filename")
-        if path.name.endswith(FORBIDDEN_SUFFIXES):
+        if path.name.casefold().endswith(FORBIDDEN_SUFFIXES):
             findings.append(f"{relative}: forbidden secret-suffix filename")
         try:
             text = path.read_text(encoding="utf-8")
@@ -91,7 +122,7 @@ def main() -> int:
             if pattern.search(text):
                 findings.append(f"{relative}: {label}")
         for literal in args.forbid:
-            if literal and literal.casefold() in text.casefold():
+            if literal and literal.casefold() in (str(relative) + "\n" + text).casefold():
                 findings.append(f"{relative}: additional forbidden literal")
 
     if findings:

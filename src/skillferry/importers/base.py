@@ -9,12 +9,15 @@ skipped, and everything unrecognized is listed for human review.
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import tomlkit
+
 from ..paths import is_linklike
-from ..secrets import scan_text
+from ..secrets import ENV_NAME_RE, check_command, looks_like_secret
+from ..transfer import ignored, inspect_tree
+from ..workspace import SERVER_NAME_RE, WorkspaceError, skill_metadata
 
 CLASSIFICATIONS = ("PORTABLE", "LOCAL-ONLY", "SENSITIVE", "UNKNOWN")
 
@@ -40,9 +43,7 @@ RUNTIME_NAMES = (
 )
 SENSITIVE_NAMES = ("auth.json", ".credentials.json", "credentials.json", "history.jsonl")
 IGNORED_NAMES = {".DS_Store", "Thumbs.db", ".gitkeep"}
-RULE_MARKER_RE = re.compile(
-    r"<!--\s*(?:BEGIN|END)\s+SKILLFERRY\s+RULES\s+[A-Za-z0-9_.-]+\s*-->"
-)
+RULE_MARKER_RE = re.compile(r"<!--\s*(?:BEGIN|END)\s+SKILLFERRY\s+RULES\s+[A-Za-z0-9_.-]+\s*-->")
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,12 @@ def dematerialize_rules(text: str) -> str:
     """Remove target-side ownership delimiters while preserving rule content."""
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line for line in normalized.splitlines() if not RULE_MARKER_RE.fullmatch(line.strip())]
+    lines = [
+        line
+        for line in normalized.splitlines()
+        if not RULE_MARKER_RE.fullmatch(line.strip())
+        and not line.startswith("<!-- SKILLFERRY OWNER")
+    ]
     rendered = "\n".join(lines).rstrip("\n")
     return rendered + "\n" if rendered else ""
 
@@ -89,40 +95,135 @@ def prepare_output(path: Path) -> Path:
 
 
 def audit_tree(source: Path, *, label: str) -> list[str]:
-    """Return sensitive-content findings and reject unsafe tree topology."""
-    if is_linklike(source):
-        raise ValueError(f"{label} may not be a symlink or junction: {source}")
-    findings: list[str] = []
-    for entry in source.rglob("*"):
-        if entry.name in IGNORED_NAMES:
-            continue
-        if is_linklike(entry):
-            raise ValueError(f"{label} contains a symlink or junction: {entry}")
-        if not entry.is_file():
-            continue
-        relative = entry.relative_to(source)
-        classification = classify_name(entry.name)
-        if classification in ("SENSITIVE", "LOCAL-ONLY"):
-            findings.append(f"{relative}: {classification.lower()} filename")
-            continue
-        try:
-            text = entry.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            findings.append(f"{relative}: opaque binary content requires manual review")
-            continue
-        except OSError as exc:
-            findings.append(f"{relative}: cannot inspect content: {exc}")
-            continue
-        findings.extend(scan_text(text, label=str(relative)))
-    return findings
+    return inspect_tree(source, classify=classify_name)[1]
 
 
 def copy_tree(source: Path, destination: Path, *, label: str) -> None:
-    findings = audit_tree(source, label=label)
+    files, findings = inspect_tree(source, classify=classify_name)
     if findings:
         raise ValueError(f"{label} is not safely portable: {findings[0]}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, destination, dirs_exist_ok=True)
+    for asset in files:
+        asset.write(destination)
+
+
+def import_skills(source: Path, report: ImportReport) -> None:
+    if is_linklike(source):
+        raise ValueError("skills root may not be a symlink or junction")
+    if not source.is_dir():
+        return
+    requirements = {}
+    for child in sorted(source.iterdir()):
+        if is_linklike(child):
+            raise ValueError("skills contain a symlink or junction")
+        if ignored(child.name) or not (child / "SKILL.md").is_file():
+            continue
+        rel = f"skills/{child.name}"
+        files, findings = inspect_tree(child, classify=classify_name)
+        if findings:
+            review = all(
+                "long base64-ish blob" in reason or "opaque binary" in reason for reason in findings
+            )
+            report.findings.append(
+                Finding(
+                    rel,
+                    "UNKNOWN" if review else "SENSITIVE",
+                    f"{'review required' if review else 'blocked'} ({findings[0]})",
+                    "skipped",
+                )
+            )
+            continue
+        try:
+            content = next(asset.data for asset in files if asset.relative == Path("SKILL.md"))
+            *_, requirements[child.name] = skill_metadata(child / "SKILL.md", content)
+        except WorkspaceError:
+            report.findings.append(Finding(rel, "UNKNOWN", "review skill metadata", "skipped"))
+            continue
+        for asset in files:
+            asset.write(report.output / rel)
+        report.findings.append(Finding(rel, "PORTABLE", "inspected skill files", "copied"))
+    for name, deps in requirements.items():
+        for dep in deps:
+            if dep not in requirements:
+                report.findings.append(
+                    Finding(
+                        f"skills/{name}/requires/{dep}",
+                        "UNKNOWN",
+                        "dependency missing from draft; resolve before applying",
+                        "listed",
+                    )
+                )
+
+
+def registry_entries(servers: dict, report: ImportReport, *, codex: bool) -> dict:
+    """Produce only valid stdio templates. Never write the original environment."""
+    entries = {}
+    for name, server in sorted(servers.items()):
+        label = f"config.toml [mcp_servers.{name}]" if codex else f".claude.json mcpServers.{name}"
+        if codex and name == "node_repl":
+            report.findings.append(Finding(label, "LOCAL-ONLY", "embedded server", "skipped"))
+            continue
+        if not SERVER_NAME_RE.fullmatch(name):
+            report.findings.append(Finding("mcp", "UNKNOWN", "invalid service name", "skipped"))
+            continue
+        if (
+            not isinstance(server, dict)
+            or "url" in server
+            or server.get("type", "stdio") != "stdio"
+        ):
+            report.findings.append(Finding(label, "UNKNOWN", "unsupported transport", "skipped"))
+            continue
+        command, args, env = server.get("command"), server.get("args", []), server.get("env", {})
+        if (
+            not isinstance(command, str)
+            or not command.strip()
+            or not isinstance(args, list)
+            or not all(isinstance(arg, str) for arg in args)
+            or not isinstance(env, dict)
+            or not all(ENV_NAME_RE.fullmatch(k) and isinstance(v, str) for k, v in env.items())
+        ):
+            report.findings.append(
+                Finding(label, "UNKNOWN", "invalid command, arguments or environment", "skipped")
+            )
+            continue
+        try:
+            check_command(command, args, label)
+        except WorkspaceError:
+            report.findings.append(
+                Finding(label, "SENSITIVE", "review service command privately", "skipped")
+            )
+            continue
+        entry = {"command": command}
+        if args:
+            entry["args"] = args
+        if env:
+            entry["env"] = {key: f"secret:env/{key}" for key in sorted(env)}
+            for key, value in sorted(env.items()):
+                classification = "SENSITIVE" if looks_like_secret(value) else "PORTABLE"
+                report.findings.append(
+                    Finding(
+                        f"{label}.env.{key}",
+                        classification,
+                        "value omitted; set the environment variable on each target",
+                        "converted",
+                    )
+                )
+        for key in sorted(set(server) - {"command", "args", "env", "type"}):
+            sensitive = key.lower() in ("headers", "http_headers", "bearer_token_env_var")
+            report.findings.append(
+                Finding(
+                    f"{label}.{key}",
+                    "SENSITIVE" if sensitive else "UNKNOWN",
+                    "target-specific setting omitted",
+                    "skipped",
+                )
+            )
+        entries[name] = entry
+    return entries
+
+
+def write_registry(destination: Path, entries: dict[str, dict]) -> None:
+    text = tomlkit.dumps({"servers": entries})
+    (destination / "mcp/servers.toml").write_text(text, encoding="utf-8")
 
 
 def classify_name(name: str) -> str:
@@ -179,9 +280,7 @@ def empty_manifests(output: Path) -> None:
     )
     (output / "extensions").mkdir(parents=True, exist_ok=True)
     (output / "extensions" / "manifest.toml").write_text(
-        "# Expected-state extension declarations (source + pinned version).\n"
-        "\n"
-        "[extensions]\n",
+        "# Expected-state extension declarations (source + pinned version).\n\n[extensions]\n",
         encoding="utf-8",
     )
     (output / "overlays" / "platform").mkdir(parents=True, exist_ok=True)

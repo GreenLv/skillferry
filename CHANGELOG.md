@@ -2,17 +2,25 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
-Public releases are listed newest first. `0.1.0` is the latest published version.
+## 0.2.0 - 2026-12-12
 
-## Unreleased
+Update one Skill and its dependencies at a time. Existing workspaces still use schema 1. Read the [upgrade and rollback guide](docs/UPGRADE.md) first, especially if you have older Claude settings.
 
-### Documentation
+### Selective sync
 
-- Moved installation and the first `plan` → `apply` → `doctor` workflow to the beginning of both READMEs.
-- Replaced product slogans and release-process narration with the exact assets skillferry moves, the assets it refuses to move, and its conflict, backup, and rollback behavior.
-- Kept the real `skillferry export <destination>` command and linked detailed release evidence instead of repeating it in the README.
+- Choose targets, declare dependencies, pause and resume each Skill in the workspace. Repeat `--skill` to limit work to selected names and their dependencies.
+- Pair the output of `skillferry digest NAME` with the reviewed version. Conflicting dependencies or mismatched pins stop planning.
 
-There is no runtime behavior change in this documentation update.
+### Data protection and compatibility
+
+- Track ownership by workspace and destination. Preserve shared files still in use, edited rule blocks and services belonging to other workspaces. Report incomplete recovery by path.
+- Respect custom manifest paths and unrelated Codex fields. Use the same Claude user settings location for import and apply. Add and remove DSH services within an existing block.
+- Exclude referenced secret files across configuration layers and omit private overlays during export. Report import items that need review and missing dependencies. Verify secrets before writing and stop on conflicts.
+
+### Diagnosis and distribution
+
+- Automation gets a single JSON document. Diagnostics distinguish files, dependencies, and external load observations. `doctor --strict` flags pending secret comparisons.
+- Installation checks and publication use the same wheel and source distribution. See the [release notes](docs/releases/0.2.0.md) and [acceptance record](docs/acceptance/release-0.2.0.md).
 
 ## 0.1.0 - 2026-08-20
 

@@ -1,4 +1,4 @@
-"""export --shareable and the public-tree auditor never leak secrets."""
+"""export and the public-tree auditor never leak secrets."""
 
 from __future__ import annotations
 
@@ -25,8 +25,7 @@ def test_export_preserves_references_and_copies_assets(tmp_path):
 def test_export_refuses_secret_content(tmp_path):
     ws = make_workspace(tmp_path)
     (ws / "skills" / "release-checklist" / "SKILL.md").write_text(
-        "---\nname: release-checklist\ndescription: x\n---\n"
-        "leaked token: " + FAKE_TOKEN + "\n",
+        "---\nname: release-checklist\ndescription: x\n---\nleaked token: " + FAKE_TOKEN + "\n",
         encoding="utf-8",
     )
     destination = tmp_path / "share"
@@ -79,16 +78,30 @@ def test_export_skips_runtime_state(tmp_path):
     assert not (destination / "auth.json").exists()
 
 
-def test_audit_public_tree_passes_repo_tree(tmp_path):
-    # Copy the repo (excluding .git) and run the auditor on the copy.
+def copy_public_inputs(copy):
+    import os
     import shutil
 
+    if not (REPO_ROOT / ".git").exists():
+        shutil.copytree(
+            REPO_ROOT,
+            copy,
+            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", ".ruff_cache", "dist"),
+        )
+        return
+    names = subprocess.check_output(["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--cached"])
+    for name in os.fsdecode(names).split("\0"):
+        if not name or not (REPO_ROOT / name).exists():
+            continue
+        dst = copy / name
+        dst.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copy2(REPO_ROOT / name, dst, follow_symlinks=False)
+
+
+def test_audit_public_tree_passes_repo_tree(tmp_path):
+    # Copy the repo (excluding .git) and run the auditor on the copy.
     copy = tmp_path / "repo"
-    shutil.copytree(
-        REPO_ROOT,
-        copy,
-        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
-    )
+    copy_public_inputs(copy)
     result = subprocess.run(
         [sys.executable, str(copy / "scripts" / "audit_public_tree.py"), str(copy)],
         capture_output=True,
@@ -99,14 +112,8 @@ def test_audit_public_tree_passes_repo_tree(tmp_path):
 
 
 def test_audit_public_tree_fails_on_token(tmp_path):
-    import shutil
-
     copy = tmp_path / "repo"
-    shutil.copytree(
-        REPO_ROOT,
-        copy,
-        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
-    )
+    copy_public_inputs(copy)
     (copy / "leak.md").write_text(FAKE_TOKEN, encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(copy / "scripts" / "audit_public_tree.py"), str(copy)],
@@ -119,14 +126,8 @@ def test_audit_public_tree_fails_on_token(tmp_path):
 
 
 def test_audit_public_tree_fails_on_opaque_binary(tmp_path):
-    import shutil
-
     copy = tmp_path / "repo"
-    shutil.copytree(
-        REPO_ROOT,
-        copy,
-        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
-    )
+    copy_public_inputs(copy)
     (copy / "opaque.bin").write_bytes(b"\xff" + FAKE_TOKEN.encode())
     result = subprocess.run(
         [sys.executable, str(copy / "scripts" / "audit_public_tree.py"), str(copy)],
@@ -139,14 +140,8 @@ def test_audit_public_tree_fails_on_opaque_binary(tmp_path):
 
 
 def test_audit_public_tree_allows_skill_files(tmp_path):
-    import shutil
-
     copy = tmp_path / "repo"
-    shutil.copytree(
-        REPO_ROOT,
-        copy,
-        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache"),
-    )
+    copy_public_inputs(copy)
     assert (copy / "skills" / "release-checklist" / "SKILL.md").is_file()
     result = subprocess.run(
         [sys.executable, str(copy / "scripts" / "audit_public_tree.py"), str(copy)],

@@ -11,32 +11,35 @@ adapters that render all servers into one file declare ``plan_all_servers``.
 from __future__ import annotations
 
 from ..models import GradeReport
-from ..secrets import resolve_secret
+from ..secrets import check_reference, resolve_secret
 from ..workspace import ServerSpec, WorkspaceError
 from . import RenderContext
 
 
 def resolved_env(ctx: RenderContext, server: ServerSpec) -> dict[str, str] | None:
     """Expand secret references for the local machine; conflict on failure."""
-    resolved: dict[str, str] = {}
-    for key, reference in sorted(server.env.items()):
+    return env_values(ctx, server.name, server.env)
+
+
+def env_values(ctx: RenderContext, name: str, refs: dict) -> dict[str, str] | None:
+    values = {}
+    for key, reference in sorted(refs.items()):
+        label = f"mcp:{name}:env.{key}"
         try:
-            resolved[key] = resolve_secret(
-                reference,
-                workspace_root=ctx.ws.root,
-                expand=True,
-                label=f"mcp:{server.name}:env.{key}",
-            )
+            if ctx.plan.resolving:
+                values[key] = resolve_secret(
+                    reference, workspace_root=ctx.ws.root, expand=True, label=label
+                )
+            else:
+                check_reference(reference, workspace_root=ctx.ws.root, label=label)
+                pending = f"mcp:{ctx.target}:{name}:env.{key}"
+                if pending not in ctx.plan.pending:
+                    ctx.plan.pending.append(pending)
+                values[key] = reference
         except WorkspaceError as exc:
-            ctx.conflict(
-                "mcp",
-                server.name,
-                reference,
-                str(exc),
-                f"mcp:{ctx.target}:{server.name}",
-            )
+            ctx.conflict("mcp", name, label, str(exc), f"mcp:{ctx.target}:{name}")
             return None
-    return resolved
+    return values
 
 
 def plan_mcp(ctx: RenderContext) -> None:
@@ -66,6 +69,7 @@ def plan_mcp(ctx: RenderContext) -> None:
             continue
         grade, notes = ctx.adapter.grade_mcp(server)
         ctx.plan.grades.append(GradeReport("mcp", name, ctx.target, grade, notes))
+        ctx.plan.commands.setdefault(ctx.target, {})[name] = server.command
         eligible.append(server)
 
     if getattr(ctx.adapter, "plan_all_servers", False):

@@ -57,6 +57,7 @@ def fake_home(tmp_path, monkeypatch):
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("DSH_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("DSH_PROFILE", raising=False)
     return home
 

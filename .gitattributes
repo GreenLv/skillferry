@@ -1,0 +1,2 @@
+# Preserve identical portable Skill bytes across fresh checkouts.
+* text=auto eol=lf

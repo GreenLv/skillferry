@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..models import GradeReport
-from ..paths import is_linklike
+from ..paths import claude_directory, is_linklike
 from ..workspace import Extension, ServerSpec, Skill
 
 if TYPE_CHECKING:
@@ -55,10 +55,15 @@ def resolve_target_env(
     dsh_profile: str | None = None,
 ) -> TargetEnv:
     base = Path(home).expanduser().resolve() if home else Path.home()
+    if home:
+        # An explicitly isolated home must not inherit the user's live agent homes.
+        codex_home = codex_home or str(base / ".codex")
+        claude_home = claude_home or str(base / ".claude")
+        dsh_home = dsh_home or str(base / ".dsh")
     codex = _pick(codex_home, "CODEX_HOME", base / ".codex", "codex home")
-    claude = _pick(claude_home, "CLAUDE_HOME", base / ".claude", "claude home")
+    claude = claude_directory(claude_home, base)
     dsh = _pick(dsh_home, "DSH_HOME", base / ".dsh", "dsh home")
-    profile = dsh_profile or os.environ.get("DSH_PROFILE") or "web"
+    profile = dsh_profile or (os.environ.get("DSH_PROFILE") if not home else None) or "web"
     return TargetEnv(
         platform=platform,
         home=base,
@@ -80,6 +85,9 @@ class Adapter(ABC):
 
     @abstractmethod
     def rules_file(self, env: TargetEnv) -> Path | None: ...
+
+    @abstractmethod
+    def mcp_file(self, env: TargetEnv) -> Path: ...
 
     @abstractmethod
     def managed_roots(self, env: TargetEnv) -> list[Path]: ...
@@ -112,44 +120,23 @@ class Adapter(ABC):
     def extension_instructions(self, extension: Extension) -> str: ...
 
 
-def hash_decision(
-    ctx: RenderContext,
-    *,
-    resolution_id: str,
-    current_hash: str | None,
-    source_hash: str,
-    prior_hash: str | None,
-    kind: str,
-    name: str,
-    path: str,
-) -> tuple[str, str | None]:
-    """Shared ownership decision for a hash-tracked asset.
+def _matches(ctx, actual: dict, expected: dict) -> bool:
+    if ctx.plan.resolving:
+        return actual == expected
+    return actual.keys() == expected.keys()
 
-    Returns ``(action, next_hash)`` with action in
-    ``create / update / adopt / none / adopt-local / conflict``. Conflicts are
-    appended to the plan unless a ``--resolve`` decision overrides them.
-    """
-    if current_hash is None:
-        return "create", source_hash
-    if current_hash == source_hash:
-        return ("adopt" if prior_hash is None else "none"), source_hash
-    if prior_hash is None:
-        decision = ctx.resolve(resolution_id)
-        if decision == "overwrite":
-            return "update", source_hash
-        if decision == "adopt":
-            return "adopt-local", current_hash
-        ctx.conflict(kind, name, path, "refusing to overwrite an unregistered entry", resolution_id)
-        return "conflict", None
-    if current_hash != prior_hash:
-        decision = ctx.resolve(resolution_id)
-        if decision == "overwrite":
-            return "update", source_hash
-        if decision == "adopt":
-            return "adopt-local", current_hash
-        ctx.conflict(kind, name, path, "managed entry was modified locally", resolution_id)
-        return "conflict", None
-    return "update", source_hash
+
+def _verified_prior(ctx, name, prior, current_values, current_env):
+    from ..render.mcp import env_values
+
+    if not prior or "mcp" in ctx.legacy or prior.get("adopted"):
+        return False
+    if current_values != prior.get("values"):
+        return False
+    if ctx.resolve(f"mcp:{ctx.target}:{name}") in ("adopt", "overwrite"):
+        return False
+    expected = env_values(ctx, name, prior.get("env_refs", {}))
+    return expected is not None and _matches(ctx, current_env, expected)
 
 
 def mcp_entry_decision(
@@ -163,74 +150,35 @@ def mcp_entry_decision(
     resolved_env: dict,
     env_refs: dict,
     prior: dict,
-    workspace_root,
 ) -> tuple[str, dict]:
-    """Ownership decision for one MCP entry.
-
-    The ledger stores plain non-secret ``values`` and ``env_refs`` so a source
-    change (new key, new command) is distinguishable from a local edit: the
-    previous refs are re-resolved locally and compared against the local
-    values. Returns ``(action, next_entry)`` with action in
-    ``create / update / adopt / none / adopt-local / conflict``.
-    """
-    from ..secrets import resolve_secret
-    from ..workspace import WorkspaceError
-
+    """A preview compares keys only. Recompute against values during locked apply."""
     next_entry = {"values": source_values, "env_refs": dict(env_refs)}
     if current_values is None:
         return "create", next_entry
-    if current_values == source_values and current_env == resolved_env:
+    if (
+        not ctx.plan.resolving
+        and resolved_env
+        and ctx.resolve(f"mcp:{ctx.target}:{name}") == "overwrite"
+    ):
+        # The approved preview includes the possible write if the value rotated.
+        return "update", next_entry
+    if current_values == source_values and _matches(ctx, current_env, resolved_env):
         return ("adopt" if not prior else "none"), next_entry
-    if not prior:
-        decision = ctx.resolve(f"mcp:{ctx.target}:{name}")
-        if decision == "overwrite":
-            return "update", next_entry
-        if decision == "adopt":
-            return "adopt-local", _adopted_entry(current_values, current_env)
-        ctx.conflict(
-            "mcp", name, path, "refusing to overwrite an unregistered entry",
-            f"mcp:{ctx.target}:{name}",
-        )
-        return "conflict", {}
-    if prior.get("adopted"):
-        local_matches_prior = False
-    elif not prior.get("env_refs"):
-        local_matches_prior = current_values == prior.get("values") and current_env == {}
-    else:
-        try:
-            prior_env = {
-                key: resolve_secret(
-                    reference,
-                    workspace_root=workspace_root,
-                    expand=True,
-                    label=f"mcp:{name}:env.{key}",
-                )
-                for key, reference in prior["env_refs"].items()
-            }
-        except WorkspaceError as exc:
-            ctx.conflict(
-                "mcp",
-                name,
-                path,
-                f"cannot verify local env against the previous apply: {exc}",
-                f"mcp:{ctx.target}:{name}",
-            )
-            return "conflict", {}
-        local_matches_prior = (
-            current_values == prior.get("values") and current_env == prior_env
-        )
-    if not local_matches_prior:
-        decision = ctx.resolve(f"mcp:{ctx.target}:{name}")
-        if decision == "overwrite":
-            return "update", next_entry
-        if decision == "adopt":
-            return "adopt-local", _adopted_entry(current_values, current_env)
-        ctx.conflict(
-            "mcp", name, path, "managed entry was modified locally",
-            f"mcp:{ctx.target}:{name}",
-        )
-        return "conflict", {}
-    return "update", next_entry
+    identifier = f"mcp:{ctx.target}:{name}"
+    if _verified_prior(ctx, name, prior, current_values, current_env):
+        return "update", next_entry
+    if ctx.resolve(identifier) == "overwrite":
+        return "update", next_entry
+    if ctx.resolve(identifier) == "adopt":
+        return "adopt-local", {"adopted": True}
+    ctx.conflict(
+        "mcp",
+        name,
+        path,
+        "unregistered or locally modified service; verify any rotated values",
+        identifier,
+    )
+    return "conflict", {}
 
 
 def mcp_removal_decision(
@@ -241,56 +189,21 @@ def mcp_removal_decision(
     current_values: dict | None,
     current_env: dict,
     prior: dict,
-    workspace_root: Path,
 ) -> str:
-    """Decide whether a previously owned, now-removed MCP entry is safe to delete."""
-    from ..secrets import resolve_secret
-    from ..workspace import WorkspaceError
-
     if current_values is None:
         return "absent"
-    if prior.get("adopted"):
+    identifier = f"mcp:{ctx.target}:{name}"
+    if prior.get("adopted") or ctx.resolve(identifier) == "adopt":
         return "keep"
-    try:
-        prior_env = {
-            key: resolve_secret(
-                reference,
-                workspace_root=workspace_root,
-                expand=True,
-                label=f"mcp:{name}:env.{key}",
-            )
-            for key, reference in prior.get("env_refs", {}).items()
-        }
-    except WorkspaceError as exc:
-        ctx.conflict(
-            "mcp",
-            name,
-            path,
-            f"cannot verify removed entry against the previous apply: {exc}",
-            f"mcp:{ctx.target}:{name}",
-        )
-        return "conflict"
-    if current_values == prior.get("values") and current_env == prior_env:
+    if ctx.resolve(identifier) == "overwrite" or _verified_prior(
+        ctx, name, prior, current_values, current_env
+    ):
         return "delete"
-    decision = ctx.resolve(f"mcp:{ctx.target}:{name}")
-    if decision == "overwrite":
-        return "delete"
-    if decision == "adopt":
-        return "keep"
     ctx.conflict(
         "mcp",
         name,
         path,
         "managed entry changed before source removal",
-        f"mcp:{ctx.target}:{name}",
+        identifier,
     )
     return "conflict"
-
-
-def _adopted_entry(current_values: dict, current_env: dict) -> dict:
-    return {
-        "values": current_values,
-        "env_refs": {},
-        "adopted": True,
-        "env_count": len(current_env),
-    }

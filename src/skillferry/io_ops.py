@@ -10,22 +10,38 @@ back the failing target group and every previously applied target group.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
-import shutil
+import stat
 import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
-from .models import SyncPlan, TargetApply
+from .models import FileCopy, FileDelete, SyncPlan, TextWrite
 from .paths import is_linklike
-from .secrets import redact_text
-from .state import backup_root, load_ledger, save_ledger, workspace_id
+from .state import (
+    STATE_SCHEMA,
+    backup_root,
+    bytes_hash,
+    ledger_bytes,
+    ledger_file,
+    load_ledger,
+    save_ledger,
+    snapshot,
+    state_root,
+    workspace_id,
+)
 
 
 class ApplyError(RuntimeError):
     pass
 
 
-def _atomic_write(path: Path, data: bytes, mode: int) -> None:
+_UNCHECKED = object()
+
+
+def _atomic_write(path: Path, data: bytes, mode: int, *, expected=_UNCHECKED) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temp_path = Path(temporary)
@@ -35,6 +51,10 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp_path, mode)
+        # Editors need not participate in the apply lock. Check after fsync to
+        # avoid replacing content edited while preparing a large write.
+        if expected is not _UNCHECKED and snapshot(path) != expected:
+            raise ApplyError("destination changed before replacement")
         os.replace(temp_path, path)
     finally:
         if temp_path.exists():
@@ -42,6 +62,8 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
 
 
 def _safe_target(path: Path, roots: list[Path]) -> None:
+    if ".." in path.parts:
+        raise ApplyError("target path contains parent traversal")
     for root in roots:
         try:
             relative = path.relative_to(root)
@@ -63,133 +85,246 @@ def _safe_target(path: Path, roots: list[Path]) -> None:
         raise ApplyError(f"target is not a regular file: {path}")
 
 
-def _existing_targets(apply: TargetApply) -> list[Path]:
-    paths = [copy.target for copy in apply.copies]
-    paths += [write.target for write in apply.writes]
-    paths += [delete.target for delete in apply.deletes]
-    return [path for path in paths if path.exists()]
+class VerificationConflict(ApplyError):
+    def __init__(self, plan):
+        self.plan = plan
+        super().__init__("apply verification found conflicts")
 
 
-def _backup_group(apply: TargetApply, backup_dir: Path) -> dict[Path, Path]:
-    """Back up every existing target; returns target -> raw backup path."""
-    backups: dict[Path, Path] = {}
-    for target in _existing_targets(apply):
-        relative: Path | None = None
-        for root in apply.roots:
-            try:
-                relative = target.relative_to(root)
-                break
-            except ValueError:
-                continue
-        if relative is None:
-            relative = Path(target.name)
-        destination = backup_dir / apply.target / relative.as_posix().replace("/", "__")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(target, destination)
-        backups[target] = destination
-    for write in apply.writes:
-        if not write.redact_backup or write.target not in backups:
-            continue
+@contextmanager
+def _apply_lock():
+    """All workspaces sharing a state directory may write to the same resources."""
+    root = state_root()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / ".apply.lock"
+    if is_linklike(path):
+        raise ApplyError("unsafe apply lock")
+    with path.open("a+b") as lock:
         try:
-            original = backups[write.target].read_text(encoding="utf-8")
-            redacted = redact_text(original)
-        except (OSError, UnicodeError, ValueError):
-            continue
-        redacted_path = backups[write.target].with_name(
-            backups[write.target].name + ".redacted"
-        )
-        redacted_path.write_text(redacted, encoding="utf-8")
-        os.chmod(redacted_path, 0o600)
-    return backups
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ApplyError("another apply is active or locking is unavailable") from exc
+        yield
 
 
-def _apply_group(apply: TargetApply) -> None:
-    for copy in apply.copies:
-        _safe_target(copy.target, apply.roots)
-        mode = copy.mode if copy.mode is not None else (
-            copy.source.stat().st_mode & 0o777
-        )
-        _atomic_write(copy.target, copy.source.read_bytes(), mode)
-    for write in apply.writes:
-        _safe_target(write.target, apply.roots)
-        _atomic_write(write.target, write.text.encode("utf-8"), write.mode)
-    for delete in apply.deletes:
-        _safe_target(delete.target, apply.roots)
-        if delete.target.exists():
-            delete.target.unlink()
+@dataclass
+class Undo:
+    target: Path
+    roots: list[Path]
+    backup: Path | None
+    mode: int | None
+    before: tuple | None
+    expected: tuple | None = None
+
+    def expect(self, data: bytes, mode: int) -> None:
+        # Windows chmod only controls the read-only bit on regular files.
+        if os.name == "nt":
+            mode = 0o666 if mode & stat.S_IWRITE else 0o444
+            if self.target.suffix.lower() in {".exe", ".com", ".bat", ".cmd"}:
+                mode |= 0o111
+        self.expected = (bytes_hash(data), mode)
 
 
-def _rollback_group(
-    apply: TargetApply, backups: dict[Path, Path], created: set[Path]
-) -> None:
-    for target in reversed(
-        [copy.target for copy in apply.copies]
-        + [write.target for write in apply.writes]
-        + [delete.target for delete in apply.deletes]
-    ):
-        try:
-            if target in backups:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(backups[target], target)
-            elif target in created and target.exists():
-                target.unlink()
-        except OSError:
-            pass
+def _backup(path: Path, roots: list[Path], directory: Path, *, redact=False) -> Undo:
+    _safe_target(path, roots)
+    before = snapshot(path)
+    if before is None:
+        return Undo(path, roots, None, None, None)
+    index, root = next((i, r) for i, r in enumerate(roots) if path.is_relative_to(r))
+    relative = path.relative_to(root) if root != path else Path(path.name)
+    backup = directory / str(index) / relative
+    data = path.read_bytes()
+    if bytes_hash(data) != before[0]:
+        raise ApplyError("file changed during backup; re-plan")
+    _atomic_write(backup, data, 0o600)
+    if redact:
+        # Secrets can be nested, multiline, or named arbitrarily. A summary
+        # cannot accidentally expose values from fields we don't recognize.
+        summary = f"<redacted> {len(data)} bytes; restore from the private original\n"
+        _atomic_write(backup.with_name(backup.name + ".redacted"), summary.encode(), 0o600)
+    return Undo(path, roots, backup, before[1], before)
+
+
+def _restore(undo: Undo) -> None:
+    _safe_target(undo.target, undo.roots)
+    current = snapshot(undo.target)
+    if current == undo.before:
+        return
+    if current != undo.expected:
+        raise ApplyError("file changed after write; preserving newer content")
+    if undo.backup is None:
+        undo.target.unlink(missing_ok=True)
+    else:
+        data = undo.backup.read_bytes()
+        if bytes_hash(data) != undo.before[0]:
+            raise ApplyError("backup content changed")
+        _atomic_write(undo.target, data, undo.mode, expected=undo.expected)
+    if snapshot(undo.target) != undo.before:
+        raise ApplyError("restore did not match original")
+
+
+def _mutate(operation, item: Undo, plan: SyncPlan, attempted: list[Undo]) -> None:
+    _safe_target(item.target, item.roots)
+    if snapshot(item.target) != item.before:
+        raise ApplyError("target changed since backup; re-plan")
+    if isinstance(operation, FileCopy):
+        data = operation.source.read_bytes()
+        mode = operation.mode
+        if mode is None:
+            mode = stat.S_IMODE(operation.source.stat().st_mode) & 0o777
+        expected = plan.observations.get(operation.source)
+        if expected is not None and (
+            bytes_hash(data) != expected[0] or snapshot(operation.source) != expected
+        ):
+            raise ApplyError("source changed during apply; re-plan")
+    elif isinstance(operation, TextWrite):
+        data, mode = operation.text.encode("utf-8"), operation.mode
+    elif isinstance(operation, FileDelete):
+        attempted.append(item)
+        item.target.unlink()
+        return
+    else:
+        raise ApplyError("unsupported operation")
+    item.expect(data, mode)
+    attempted.append(item)
+    _atomic_write(item.target, data, mode, expected=item.before)
+
+
+def _verify_inputs(plan: SyncPlan) -> None:
+    for path, expected in plan.observations.items():
+        if snapshot(path) != expected:
+            raise ApplyError(f"input changed after planning: {path.name}; re-plan")
 
 
 def apply_plan(plan: SyncPlan) -> Path:
     if plan.conflicts:
-        raise ApplyError("refusing to apply a plan with conflicts")
+        raise VerificationConflict(plan)
+    with _apply_lock():
+        _verify_inputs(plan)
+        if plan.refresh is not None:
+            # Rebuild under the lock. This is the sole pass that reads secret values.
+            verified = plan.refresh(True)
+            if verified.conflicts:
+                raise VerificationConflict(verified)
+            if verified.observations != plan.observations:
+                raise ApplyError("source, target or ledger changed after planning; re-plan")
+            approved = {c.path for c in plan.changes}
+            if any(c.path not in approved for c in verified.changes):
+                raise ApplyError("new operations require a fresh plan")
+            result = _commit(verified)
+            # Return the operations actually performed, without retaining rendered secrets.
+            plan.changes = verified.changes
+            plan.ledger_changed = verified.ledger_changed
+            plan.pending.clear()
+            return result
+        return _commit(plan)
+
+
+def _private_backup(directory: Path) -> None:
+    if os.name != "nt":
+        directory.chmod(0o700)
+        return
+    # Restrict inheritance on the empty directory before creating any backup.
+    import re
+    import subprocess
+
+    tools = Path(os.environ["SystemRoot"]) / "System32"
+    identity = subprocess.run(
+        [str(tools / "whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True
+    )
+    sid = re.search(rb'"(S-1-[0-9-]+)"', identity.stdout)
+    if identity.returncode or sid is None:
+        raise ApplyError("cannot establish the Windows account for private backups")
+    result = subprocess.run(
+        [
+            str(tools / "icacls.exe"),
+            str(directory),
+            "/inheritance:r",
+            "/grant:r",
+            f"*{sid.group(1).decode('ascii')}:(OI)(CI)F",
+        ],
+        capture_output=True,
+    )
+    if result.returncode:
+        raise ApplyError("cannot secure the Windows backup directory")
+
+
+def _commit(plan: SyncPlan) -> Path:
+    operations = [
+        (group, op)
+        for group in plan.applies.values()
+        for op in [*group.copies, *group.writes, *group.deletes]
+    ]
+    if not operations and not plan.ledger_changed:
+        return state_root()
     identifier = workspace_id(plan.workspace_root)
-    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    backup_dir = backup_root(identifier) / stamp
-    backup_dir.mkdir(parents=True, mode=0o700)
-    os.chmod(backup_dir.parent.parent, 0o700)
-    os.chmod(backup_dir.parent, 0o700)
-
-    previous = load_ledger(plan.workspace_root)
-    groups: dict[str, tuple[TargetApply, dict[Path, Path], set[Path]]] = {}
-    applied: list[str] = []
-    active: str | None = None
-
-    for target in plan.targets:
-        apply = plan.applies.get(target)
-        if apply is None:
-            continue
-        for path in _existing_targets(apply) + [c.target for c in apply.copies] + [
-            w.target for w in apply.writes
-        ] + [d.target for d in apply.deletes]:
-            _safe_target(path, apply.roots)
-        backups = _backup_group(apply, backup_dir)
-        created = {
-            path
-            for path in [c.target for c in apply.copies]
-            + [w.target for w in apply.writes]
-            if not path.exists()
+    ledger_path = ledger_file(identifier)
+    ledger = load_ledger(plan.workspace_root)
+    parent = backup_root(identifier)
+    for folder in (parent.parent, parent):
+        if is_linklike(folder):
+            raise ApplyError("unsafe backup directory")
+        folder.mkdir(mode=0o700, exist_ok=True)
+    backup_dir = Path(
+        tempfile.mkdtemp(prefix=dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ-"), dir=parent)
+    )
+    _private_backup(backup_dir)
+    previous = _backup(ledger_path, [ledger_path.parent], backup_dir / "ledger")
+    prepared = []
+    for group, op in operations:
+        item = _backup(
+            op.target,
+            group.roots,
+            backup_dir / group.target,
+            redact=isinstance(op, TextWrite) and op.redact_backup,
+        )
+        prepared.append((op, item))
+    manifest = [
+        {
+            "path": str(item.target),
+            "mode": item.mode,
+            "backup": str(item.backup.relative_to(backup_dir)) if item.backup else None,
         }
-        groups[target] = (apply, backups, created)
-
+        for item in [previous, *(u for _, u in prepared)]
+    ]
+    _atomic_write(backup_dir / "restore.json", json.dumps(manifest, indent=2).encode(), 0o600)
+    _verify_inputs(plan)
+    attempted: list[Undo] = []
     try:
-        for target in plan.targets:
-            if target not in groups:
-                continue
-            active = target
-            apply, _, _ = groups[target]
-            _apply_group(apply)
-            applied.append(target)
-            active = None
-        ledger = previous
+        for operation, item in prepared:
+            _mutate(operation, item, plan, attempted)
+        ledger["schema_version"] = STATE_SCHEMA
         ledger["platform"] = plan.platform
-        for target in plan.targets:
-            if target in plan.applies:
-                ledger["targets"][target] = plan.applies[target].ledger
-        save_ledger(ledger)
-    except Exception as exc:
-        if active is not None and active in groups:
-            apply, backups, created = groups[active]
-            _rollback_group(apply, backups, created)
-        for target in reversed(applied):
-            apply, backups, created = groups[target]
-            _rollback_group(apply, backups, created)
-        raise ApplyError(f"apply failed and rollback was attempted: {exc}") from exc
+        for target, group in plan.applies.items():
+            ledger["targets"][target] = group.ledger
+        if snapshot(ledger_path) != previous.before:
+            raise ApplyError("ledger changed after planning")
+        for item in attempted:
+            if snapshot(item.target) != item.expected:
+                raise ApplyError("target changed during apply")
+        previous.expect(ledger_bytes(ledger), 0o600)
+        attempted.append(previous)
+        save_ledger(ledger, expected=previous.before)
+        if snapshot(ledger_path) != previous.expected:
+            raise ApplyError("could not verify written ledger")
+    except BaseException as exc:
+        failed = []
+        for item in reversed(attempted):
+            try:
+                _restore(item)
+            except Exception:
+                failed.append(str(item.target))
+        if failed:
+            raise ApplyError(
+                f"rollback incomplete: {', '.join(failed)}; backups: {backup_dir}"
+            ) from exc
+        raise ApplyError("apply failed; rollback verified") from exc
     return backup_dir

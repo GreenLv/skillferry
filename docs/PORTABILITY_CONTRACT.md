@@ -1,91 +1,52 @@
-# Portability contract
+# What a sync changes
 
-> 中文版：[可移植性契约](zh-CN/PORTABILITY_CONTRACT.md)
+[简体中文](zh-CN/PORTABILITY_CONTRACT.md) · [Upgrade and restore](UPGRADE.md)
 
-`skillferry plan` is a promise, not a progress bar: for every asset and
-every target it prints a grade plus the losses, so "applied" never hides
-"translated with something dropped". This document is that contract.
+A workspace is a set of source files. A target is a client such as Codex. `plan` reads the workspace, selected target files and private ownership records. It reports proposed changes without writing. `apply` rebuilds the plan under a lock before updating those files.
 
-## Grades
+## Select a Skill
 
-| Grade | Meaning |
-| --- | --- |
-| `native` | Rendered into the target's own format/location and loaded without translation. Requires verified loading evidence ([AGENT_MATRIX](AGENT_MATRIX.md)). |
-| `translated` | Works, but the target format differs from the neutral one; the notes name exactly what was transformed (e.g. "secret resolved from local env", "block appended verbatim"). |
-| `degraded` | Works with known limitations or unverified behavior; the notes state them. |
-| `manual` | skillferry prints per-target instructions instead of writing; the user performs the step. |
-| `unsupported` | Not applicable to this target (e.g. a target with no rules file). |
+`--target` selects clients. `--skill` selects named Skills and their transitive dependencies, skipping global rules, servers and extensions. Both options can be repeated. Omitting `--skill` evaluates the full target, including managed files whose sources disappeared. A named Skill must still exist, so pause it before retiring its source if you want a scoped removal.
 
-Example (`plan` output):
-
-```
-SKILL release-checklist
-  codex   native
-  claude  native
-  dsh     native
-MCP github
-  codex   translated   secret resolved from local env
-  claude  translated   secret resolved from local env
-  dsh     translated   inserted as dsh-mcp-client entries in the profile cordis.patch.yml
+```toml
+[skills.routes.write-report]
+targets = ["codex", "claude"]
+requires = ["format-tables"]
+paused = false
 ```
 
-## The workspace is target-neutral
+A route overrides the corresponding `targets` or `requires` in the Skill header. Without a target declaration `skills.default_targets` applies. A dependency must exist and be active on the same target. Missing, cyclic, paused or incompatible dependencies stop the plan with the failing chain. Shared dependencies are installed once before their users.
 
-- No path in the workspace is an agent path; each adapter declares its own
-  landing directories ([AGENT_MATRIX](AGENT_MATRIX.md)).
-- No value in the workspace is a secret; MCP env values are
-  `secret:env/NAME` / `secret:file/PATH` references, enforced at schema
-  level.
-- No machine-local fact (paths, hostnames, credentials, session state)
-  belongs in the committed tree; `workspace.local.toml` is the one local
-  escape hatch and is gitignored + excluded from exports.
+To pause a Skill, set `paused = true`, preview and apply. This withdraws only removable managed copies. Active dependents block the pause. Remove the setting or set it to false to install the latest source. A partially selected owner cannot change a shared file required by another owner. Include all affected targets. Codex and DSH can discover the same files regardless of the selected target.
 
-## Overlay merge order
+## Pin a revision
 
-`base < overlays/target/<t> < overlays/platform/<p> < overlays/host/<h> < workspace.local.toml`
+Read `version` from the Skill header and run `skillferry digest NAME`. Set both `version` and the 64-character lowercase `sha256` in its route. A missing source or mismatching version or digest stops planning. To roll back, restore the previous source and pin together. No fetch occurs.
 
-Semantics: dicts deep-merge; **lists replace wholesale** (a platform list
-does not append to a base list). `plan` shows the merged values; every
-value's origin is tracked in the workspace provenance map and surfaced when
-a merge changes a value. Conflicting writes (same target path from two
-declared sources) are conflicts, never silent last-writer-wins.
+The digest uses installable files only. Sort the relative paths by UTF-8 bytes using `/` as the separator. For each path, feed the path bytes and then the raw file bytes into SHA-256. Prefix each field with an eight-byte unsigned big-endian byte length. Line endings matter. Executable status is checked separately. Excluded build and cache files do not affect the digest.
 
-## Ownership and conflict rules
+## Merge configuration
 
-For every managed file/section/block, the local state ledger records what
-skillferry last wrote (plain, non-secret records: file hashes, values, and
-secret **references** — never resolved values).
+Workspace schema 1 starts with `workspace.toml`. Target, platform, optional host, and `workspace.local.toml` settings apply in that order. Tables merge recursively and later lists replace earlier lists. Server fields start from the declared registry, followed by its active `platform` section and then the merged workspace overrides. Explicit registry and extension manifest paths must exist. A manifest path cannot be changed by a partial server override. Review the layer names in `provenance`.
 
-| Situation | Behavior |
+## Conflicts
+
+Each workspace records the target and destination of the files, instruction blocks, and service entries it manages. Changing a home or DSH profile leaves the previous location alone. Identical copies may be registered without rewriting. If a managed item still matches its last recorded state, a source change may update or remove it. Removal requires the last owner to release it. Other workspaces cannot take over a marked block or an owned MCP service. A DSH patch has a single managed block.
+
+For an ordinary content conflict, inspect the path and the ID in the plan. `skillferry apply --resolve ID=overwrite` chooses the workspace version or confirms removal. `ID=adopt` and its alias `ID=keep-local` retain the current bytes for this decision. They do not pin a permanent exception. Review the next preview before applying. On removal they can leave the local copy unmanaged. A protected name, invalid path, missing secret, incompatible transport or another workspace's ownership requires fixing the cause.
+
+## Read the result
+
+| Command | Result |
 | --- | --- |
-| Target missing | `create` |
-| Target identical to source | `adopt` (first time) / no change |
-| Source changed, target still matches the ledger | `update` |
-| Target differs from ledger and from source (local edit) | `conflict` → exit 3 |
-| Target exists, unregistered, differs from source | `conflict` → exit 3 |
-| Source removed, target still matches the ledger | `delete` |
-| Same name as a generated entry, hand-written (e.g. DSH `mcp-<name>`) | `conflict` → exit 3 |
+| `plan` | 0 for a valid preview, including pending changes. 3 for conflicts. |
+| `apply` | 0 after a successful update or no-op. 3 for unresolved conflicts, including those found when resolving secrets. |
+| `doctor` | 0 for no known changes, 2 for pending changes, 3 for conflicts. With `--strict`, pending secret verification returns 1 unless a conflict takes precedence. |
+| `status` | 0 for a readable report. Inspect its changes and conflicts. |
+| Any of the four | Runtime or configuration errors return 1. For automation use `--json` and pass `--yes` to apply. |
 
-Every conflict carries a stable `--resolve` id with decisions
-`adopt` (register local content as the baseline), `overwrite` (force the
-source), or `keep-local` (alias of adopt, for intent clarity).
+Secret references are checked for syntax and availability during preview. `pending_verification` lists fields that still require value comparison. `apply` resolves them under the lock before backups. A rotated value that cannot be verified against the previous reference requires a decision. See the [threat model](THREAT_MODEL.md).
 
-## Secret handling contract
+The [adapter matrix](AGENT_MATRIX.md) explains `native` (direct format), `translated` (converted), `degraded` (known limitation), `manual` (user action) and `unsupported` (skipped). `doctor --json` separates file state, Skill dependencies, MCP command discovery, client availability and reported loading. A found executable has not been run.
 
-- References resolve **only** at apply time, on the local machine, from the
-  process environment or a local file.
-- A missing secret source is a conflict before anything is written.
-- Reports, JSON output, logs, and the shareable export contain references,
-  never resolved values.
-- Backups: raw copies (exact rollback) plus redacted copies (human
-  inspection), both local-only with restrictive permissions.
-- The source-change vs local-edit distinction uses previously recorded
-  references re-resolved locally, so adding a secret key upstream is an
-  `update`, while editing a value by hand is a `conflict`
-  (`test_source_change_is_update_not_conflict`, `test_local_edit_is_conflict`).
-
-## Exit codes
-
-`0` in sync · `1` error · `2` safe drift (`apply` will fix) · `3` conflict
-needs a human. `doctor` uses all four; `plan` returns `3` on conflicts
-(writes none); `apply` returns `3` on conflicts (writes none).
+For externally observed loading, supply `doctor --load-evidence FILE` with a JSON object containing `schema_version` equal to `1` and a `loaded` array. Each entry has `target`, `skill` and the observed `sha256`. A matching digest and matching files yield `reported-loaded`, a mismatch yields `stale` and no observation yields `unknown`. The report is supplied by the caller. It cannot prove which session is using a Skill.

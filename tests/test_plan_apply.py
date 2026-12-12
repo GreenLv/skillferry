@@ -20,14 +20,14 @@ def test_apply_creates_all_three_target_shapes(tmp_path, state_dir, fake_home):
 
     # Codex: config.toml section + AGENTS.md marker block + shared skill root
     config = (fake_home / ".codex" / "config.toml").read_text(encoding="utf-8")
-    assert '[mcp_servers.everything]' in config and 'command = "npx"' in config
+    assert "[mcp_servers.everything]" in config and 'command = "npx"' in config
     assert "@modelcontextprotocol/server-everything" in config
     agents = (fake_home / ".codex" / "AGENTS.md").read_text(encoding="utf-8")
     assert "<!-- BEGIN SKILLFERRY RULES global -->" in agents
     assert (fake_home / ".agents" / "skills" / "release-checklist" / "SKILL.md").is_file()
 
     # Claude: user-level .claude.json + CLAUDE.md + own skill dir
-    claude_json = json.loads((fake_home / ".claude" / ".claude.json").read_text())
+    claude_json = json.loads((fake_home / ".claude.json").read_text())
     assert claude_json["mcpServers"]["everything"]["command"] == "npx"
     assert "SKILLFERRY RULES" in (fake_home / ".claude" / "CLAUDE.md").read_text()
     assert (fake_home / ".claude" / "skills" / "setup-skillferry" / "SKILL.md").is_file()
@@ -36,7 +36,7 @@ def test_apply_creates_all_three_target_shapes(tmp_path, state_dir, fake_home):
     patch = (fake_home / ".dsh" / "profiles" / "web" / "cordis.patch.yml").read_text()
     assert "# >>> BEGIN SKILLFERRY DSH MCP >>>" in patch
     assert "id: mcp-everything" in patch
-    assert "serverName: everything" in patch
+    assert 'serverName: "everything"' in patch
     assert "@modelcontextprotocol/server-everything" in patch
     dsh_agents = (fake_home / ".dsh" / "AGENTS.md").read_text()
     assert "SKILLFERRY RULES" in dsh_agents
@@ -64,8 +64,10 @@ def test_source_change_is_update_not_conflict(tmp_path, state_dir, fake_home):
     apply_workspace(ws, fake_home)
     registry = (ws / "mcp" / "servers.toml").read_text(encoding="utf-8")
     (ws / "mcp" / "servers.toml").write_text(
-        registry.replace('"@modelcontextprotocol/server-everything"',
-                         '"@modelcontextprotocol/server-everything", "--debug"'),
+        registry.replace(
+            '"@modelcontextprotocol/server-everything"',
+            '"@modelcontextprotocol/server-everything", "--debug"',
+        ),
         encoding="utf-8",
     )
     plan = plan_workspace(ws, fake_home)
@@ -111,7 +113,8 @@ def test_adopt_keeps_local_content(tmp_path, state_dir, fake_home):
     local = "---\nname: setup-skillferry\ndescription: my local version\n---\n# mine\n"
     skill.write_text(local, encoding="utf-8")
     apply_workspace(
-        ws, fake_home,
+        ws,
+        fake_home,
         resolutions={
             "skill:codex:setup-skillferry:SKILL.md": "adopt",
             "skill:dsh:setup-skillferry:SKILL.md": "adopt",
@@ -128,22 +131,17 @@ def test_source_deletion_removes_managed_file(tmp_path, state_dir, fake_home):
     ws = make_workspace(tmp_path)
     apply_workspace(ws, fake_home)
     target = (
-        fake_home / ".agents" / "skills" / "release-checklist"
-        / "references" / "release-gates.md"
+        fake_home / ".agents" / "skills" / "release-checklist" / "references" / "release-gates.md"
     )
     assert target.is_file()
     (ws / "skills" / "release-checklist" / "references" / "release-gates.md").unlink()
     plan = plan_workspace(ws, fake_home)
-    assert any(
-        c.action == "delete" and "release-gates.md" in c.path for c in plan.changes
-    )
+    assert any(c.action == "delete" and "release-gates.md" in c.path for c in plan.changes)
     apply_workspace(ws, fake_home)
     assert not target.exists()
 
 
-def test_source_skill_removal_uninstalls_whole_managed_skill(
-    tmp_path, state_dir, fake_home
-):
+def test_source_skill_removal_uninstalls_whole_managed_skill(tmp_path, state_dir, fake_home):
     import shutil
 
     ws = make_workspace(tmp_path)
@@ -151,9 +149,7 @@ def test_source_skill_removal_uninstalls_whole_managed_skill(
     shutil.rmtree(ws / "skills" / "release-checklist")
     plan = plan_workspace(ws, fake_home)
     assert any(
-        change.kind == "skill"
-        and change.name == "release-checklist"
-        and change.action == "delete"
+        change.kind == "skill" and change.name == "release-checklist" and change.action == "delete"
         for change in plan.changes
     )
     apply_plan(plan)
@@ -161,9 +157,7 @@ def test_source_skill_removal_uninstalls_whole_managed_skill(
     assert not (fake_home / ".claude" / "skills" / "release-checklist" / "SKILL.md").exists()
 
 
-def test_source_mcp_removal_deletes_all_owned_target_entries(
-    tmp_path, state_dir, fake_home
-):
+def test_source_mcp_removal_deletes_all_owned_target_entries(tmp_path, state_dir, fake_home):
     ws = make_workspace(tmp_path)
     apply_workspace(ws, fake_home)
     (ws / "mcp" / "servers.toml").write_text("[servers]\n", encoding="utf-8")
@@ -175,18 +169,16 @@ def test_source_mcp_removal_deletes_all_owned_target_entries(
         "dsh",
     }
     apply_plan(plan)
-    assert "mcp_servers.everything" not in (
-        fake_home / ".codex" / "config.toml"
-    ).read_text(encoding="utf-8")
-    claude = json.loads((fake_home / ".claude" / ".claude.json").read_text())
+    assert "mcp_servers.everything" not in (fake_home / ".codex" / "config.toml").read_text(
+        encoding="utf-8"
+    )
+    claude = json.loads((fake_home / ".claude.json").read_text())
     assert "everything" not in claude["mcpServers"]
     dsh = (fake_home / ".dsh" / "profiles" / "web" / "cordis.patch.yml").read_text()
     assert "mcp-everything" not in dsh
 
 
-def test_source_mcp_removal_conflicts_with_local_modification(
-    tmp_path, state_dir, fake_home
-):
+def test_source_mcp_removal_conflicts_with_local_modification(tmp_path, state_dir, fake_home):
     ws = make_workspace(tmp_path)
     apply_workspace(ws, fake_home)
     config = fake_home / ".codex" / "config.toml"
@@ -207,7 +199,7 @@ def test_missing_secret_env_is_conflict(tmp_path, state_dir, fake_home, monkeypa
     ws = make_workspace(tmp_path)
     (ws / "mcp" / "servers.toml").write_text(
         '[servers.time]\ncommand = "npx"\nargs = ["-y", "server-time"]\n'
-        "[servers.time.env]\nTOKEN = \"secret:env/GITHUB_PERSONAL_ACCESS_TOKEN\"\n",
+        '[servers.time.env]\nTOKEN = "secret:env/GITHUB_PERSONAL_ACCESS_TOKEN"\n',
         encoding="utf-8",
     )
     plan = plan_workspace(ws, fake_home)
@@ -219,7 +211,7 @@ def test_env_secret_lands_only_in_local_config(tmp_path, state_dir, fake_home, m
     ws = make_workspace(tmp_path)
     (ws / "mcp" / "servers.toml").write_text(
         '[servers.time]\ncommand = "npx"\nargs = ["-y", "server-time"]\n'
-        "[servers.time.env]\nTOKEN = \"secret:env/GITHUB_PERSONAL_ACCESS_TOKEN\"\n",
+        '[servers.time.env]\nTOKEN = "secret:env/GITHUB_PERSONAL_ACCESS_TOKEN"\n',
         encoding="utf-8",
     )
     plan = plan_workspace(ws, fake_home)
@@ -252,9 +244,7 @@ def test_dsh_handwritten_collision_conflicts(tmp_path, state_dir, fake_home):
         encoding="utf-8",
     )
     plan = plan_workspace(ws, fake_home)
-    assert any(
-        "handwritten" in c.reason and c.target == "dsh" for c in plan.conflicts
-    )
+    assert any("handwritten" in c.reason and c.target == "dsh" for c in plan.conflicts)
 
 
 def test_rules_unmanaged_content_preserved(tmp_path, state_dir, fake_home):
@@ -336,14 +326,14 @@ def test_backups_redact_secrets(tmp_path, state_dir, fake_home, monkeypatch):
     ws = make_workspace(tmp_path)
     (ws / "mcp" / "servers.toml").write_text(
         '[servers.time]\ncommand = "npx"\nargs = ["-y", "server-time"]\n'
-        "[servers.time.env]\nTOKEN = \"secret:env/GITHUB_PERSONAL_ACCESS_TOKEN\"\n",
+        '[servers.time.env]\nTOKEN = "secret:env/GITHUB_PERSONAL_ACCESS_TOKEN"\n',
         encoding="utf-8",
     )
     apply_workspace(ws, fake_home)
     # update apply to force backups of existing config.toml
     (ws / "mcp" / "servers.toml").write_text(
         '[servers.time]\ncommand = "npx"\nargs = ["-y", "server-time", "--v2"]\n'
-        "[servers.time.env]\nTOKEN = \"secret:env/GITHUB_PERSONAL_ACCESS_TOKEN\"\n",
+        '[servers.time.env]\nTOKEN = "secret:env/GITHUB_PERSONAL_ACCESS_TOKEN"\n',
         encoding="utf-8",
     )
     apply_workspace(ws, fake_home)
@@ -362,9 +352,7 @@ def test_windows_plan_renders_windows_home(tmp_path, state_dir, fake_home):
     ws = make_workspace(tmp_path)
     plan = plan_workspace(ws, fake_home, requested_platform="windows")
     assert plan.platform == "windows"
-    assert all(
-        str(fake_home) in change.path for change in plan.changes
-    )
+    assert all(str(fake_home) in change.path for change in plan.changes)
 
 
 def test_windows_junction_managed_root_rejected(tmp_path, state_dir, fake_home):
@@ -403,11 +391,11 @@ def test_claude_json_other_keys_preserved(tmp_path, state_dir, fake_home):
     ws = make_workspace(tmp_path)
     claude_home = fake_home / ".claude"
     claude_home.mkdir(parents=True)
-    (claude_home / ".claude.json").write_text(
+    (fake_home / ".claude.json").write_text(
         json.dumps({"hasCompletedOnboarding": True, "mcpServers": {}}) + "\n",
         encoding="utf-8",
     )
     apply_workspace(ws, fake_home)
-    document = json.loads((claude_home / ".claude.json").read_text())
+    document = json.loads((fake_home / ".claude.json").read_text())
     assert document["hasCompletedOnboarding"] is True
     assert document["mcpServers"]["everything"]["command"] == "npx"

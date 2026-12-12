@@ -20,10 +20,10 @@ def build_codex_home(root: Path) -> tuple[Path, Path]:
     skills.mkdir(parents=True)
     (codex / "config.toml").write_text(
         'model = "gpt-5.2"\n'
-        "[mcp_servers.node_repl]\ntype = \"local\"\n"
-        "[mcp_servers.github]\ncommand = \"npx\"\nargs = [\"-y\", \"server-github\"]\n"
+        '[mcp_servers.node_repl]\ntype = "local"\n'
+        '[mcp_servers.github]\ncommand = "npx"\nargs = ["-y", "server-github"]\n'
         "[mcp_servers.github.env]\n"
-        "GITHUB_PERSONAL_ACCESS_TOKEN = \"" + FAKE_TOKEN + "\"\n",
+        'GITHUB_PERSONAL_ACCESS_TOKEN = "' + FAKE_TOKEN + '"\n',
         encoding="utf-8",
     )
     (codex / "AGENTS.md").write_text("# portable rules\n", encoding="utf-8")
@@ -60,7 +60,7 @@ def test_import_codex_token_becomes_reference(tmp_path):
     output = tmp_path / "out"
     import_codex(output=output, codex_home=codex, skills_home=skills)
     registry = (output / "mcp" / "servers.toml").read_text(encoding="utf-8")
-    assert 'secret:env/GITHUB_PERSONAL_ACCESS_TOKEN' in registry
+    assert "secret:env/GITHUB_PERSONAL_ACCESS_TOKEN" in registry
     assert FAKE_TOKEN not in registry
 
 
@@ -109,7 +109,7 @@ def test_import_claude_classifies(tmp_path):
         "---\nname: demo-skill\ndescription: demo\n---\n# demo\n", encoding="utf-8"
     )
     (claude / "CLAUDE.md").write_text("# rules\n", encoding="utf-8")
-    (claude / ".claude.json").write_text(
+    (tmp_path / ".claude.json").write_text(
         json.dumps(
             {
                 "mcpServers": {
@@ -136,5 +136,5 @@ def test_import_claude_classifies(tmp_path):
     assert by_rel[".credentials.json"].classification == "SENSITIVE"
     assert by_rel["history.jsonl"].classification == "SENSITIVE"
     registry = (output / "mcp" / "servers.toml").read_text(encoding="utf-8")
-    assert 'secret:env/GITHUB_TOKEN' in registry
+    assert "secret:env/GITHUB_TOKEN" in registry
     assert "Bearer secret" not in registry

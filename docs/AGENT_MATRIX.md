@@ -1,79 +1,38 @@
-# Adapter capability evidence matrix
+# Adapter capability matrix
 
-> 中文版：[适配器能力证据矩阵](zh-CN/AGENT_MATRIX.md)
+[简体中文](zh-CN/AGENT_MATRIX.md) · [0.2.0 verification](acceptance/release-0.2.0.md)
 
-Every grade printed by `skillferry plan` must be backed by evidence recorded
-here. **An adapter never claims `native` for an untested behavior.** The
-sources are: (E1) the author's own macOS acceptance runs
-([acceptance/macos-native.md](acceptance/macos-native.md)), (E2) the
-author's published codex-profile-sync engine and codex-sync scripts, (E3)
-official product documentation (links below), (E4) the CI test suite
-(shape assertions, not product behavior), and (E5) the independent native
-Windows acceptance record
-([acceptance/windows-native.md](acceptance/windows-native.md)).
+Use the paths below to check a preview. Grades describe the format skillferry writes. Only a separate client observation can establish loading in a particular session.
 
-## Loading paths (where each asset lands)
-
-| Target | Skills | Global rules | MCP (stdio) |
+| Target | Skill directory | Global rules | MCP over stdio |
 | --- | --- | --- | --- |
-| Codex | `~/.agents/skills/<name>/` (E1/E5: shared with DSH, auto-discovered) | `~/.codex/AGENTS.md`, marker-delimited blocks (E2: same mechanism as the author's `manage-global-agents.py`) | `~/.codex/config.toml` `[mcp_servers.<name>]` command/args/env (E2/E3: Codex config format) |
-| Claude Code | `~/.claude/skills/<name>/` (E3: [personal skills docs](https://code.claude.com/docs/en/skills)) | `~/.claude/CLAUDE.md`, marker blocks rendered verbatim (E3: CLAUDE.md is plain markdown; Claude has no managed-block concept) | user-level `~/.claude.json` `mcpServers` (E3: [MCP docs](https://code.claude.com/docs/en/mcp) — user-scoped servers are stored in `~/.claude.json`); project-level `.mcp.json` is **not** managed by v1 |
-| DSH | `~/.agents/skills/<name>/` (E1/E5: native auto-load, verified) | `$DSH_HOME/AGENTS.md`, marker blocks (E2: `manage-global-agents.py` dsh target) | `$DSH_HOME/profiles/<profile>/cordis.patch.yml`, `dsh-mcp-client` insert entries (E2: `apply-dsh-mcp.py`; E1/E5: verified live profile) |
+| Codex | `~/.agents/skills/` | `~/.codex/AGENTS.md` | `~/.codex/config.toml` under `mcp_servers` |
+| Claude Code | `~/.claude/skills/` | `~/.claude/CLAUDE.md` | `~/.claude.json` under `mcpServers` |
+| DeepSeek Harness (DSH) | `~/.agents/skills/` | `~/.dsh/AGENTS.md` | `~/.dsh/profiles/PROFILE/cordis.patch.yml` |
 
-## Grade derivations
+## Custom locations
 
-### Skills
+- `--home` isolates the base path and ignores inherited client homes and the DSH profile. Explicit per-client flags still apply. Select a separate `SKILLFERRY_STATE_DIR` as well for a rehearsal.
+- `--codex-home` or `CODEX_HOME` and `--dsh-home` or `DSH_HOME` change the respective client directories. Both clients still look for Skills under the shared base home. DSH uses `--dsh-profile`, then `DSH_PROFILE`, then `web`.
+- Claude uses `--claude-home`, `CLAUDE_CONFIG_DIR` or the compatibility setting `CLAUDE_HOME`. A directory named `.claude` uses its sibling `.claude.json`. Other configuration roots contain their own `.claude.json`. The project file `.mcp.json` is outside scope. [Check old installations before upgrading](UPGRADE.md).
 
-All three targets: `native`. SKILL.md frontmatter (`name`, `description`)
-is the shared standard; skillferry-only fields (`targets`, `version`) are
-ignored by the agents and therefore lossless.
+## Format support
 
-Evidence: E1/E5 (Codex/DSH), E3 (Claude personal skills directory and
-frontmatter format), E4 (`test_apply_creates_all_three_target_shapes`).
-
-### Global rules (strategy × target)
-
-| Strategy | Codex | Claude Code | DSH |
+| Asset or strategy | Codex | Claude Code | DSH |
 | --- | --- | --- | --- |
-| `marker` (default) | `native` (E2) | `translated` — CLAUDE.md has no managed-block concept; the block is appended verbatim (E3) | `native` (E2) |
-| `include` | `translated` — rendered as `@path` imports in AGENTS.md | `translated` — `@path` imports in CLAUDE.md | `degraded` — import behavior in DSH AGENTS.md is **unverified** |
-| `copy` | `degraded` — replaces the whole AGENTS.md; unmanaged content conflicts | `degraded` | `degraded` |
+| Skill folders with `SKILL.md` | `native` | `native` | `native` |
+| Instruction blocks with `marker` | `native` | `translated` | `native` |
+| Instruction file reference with `include` | `translated` | `translated` | `degraded` |
+| Whole-file instructions with `copy` | `degraded` | `degraded` | `degraded` |
+| MCP over stdio | `native` without secret references, otherwise `translated` | `translated` | `translated` |
+| MCP over HTTP or SSE, extensions | `manual` | `manual` | `manual` |
 
-### MCP
+Markers keep text outside managed blocks. Claude receives plain Markdown with ownership comments. `include` writes an `@path` reference whose interpretation depends on the client. DSH import behavior is unverified. `copy` can replace an entire file. Check its contents before confirming a takeover.
 
-| Target | stdio grade and notes | http/sse |
-| --- | --- | --- |
-| Codex | `translated` when secrets present ("secret resolved from local env"), else `native`; section-level ownership in `~/.codex/config.toml` | `manual` |
-| Claude Code | `translated` — user-level `.claude.json`; the file is rewritten with normalized JSON formatting (all other keys preserved); project `.mcp.json` not managed by v1 | `manual` |
-| DSH | `translated` — `dsh-mcp-client` plugin entries in the profile patch block | `manual` |
+Codex preserves unrelated TOML fields and comments. Claude preserves unrelated keys and normalizes JSON formatting. DSH owns a single marked block of `dsh-mcp-client` insertions per profile. One workspace cannot overwrite another workspace's block.
 
-Evidence: E2/E1/E5 for Codex and DSH formats; E3 for Claude's `.claude.json`
-`mcpServers` shape; E4 asserts the exact rendered shapes.
+## How to check a claim
 
-### Extensions / plugins
+[Adapter contract tests](../tests/test_adapter_contracts.py) compare independently specified paths, grades, protected entries, repeat writes, conflicts and recovery. [Scope tests](../tests/test_scope.py) distinguish file matching from a caller's loading report. The [Claude Skills](https://code.claude.com/docs/en/skills) and [MCP](https://code.claude.com/docs/en/mcp) guides describe client-side scope.
 
-All targets: `manual` in v1. skillferry declares the expected state
-(source + pinned version) but never installs or upgrades extensions.
-Instructions are printed per target
-(`src/skillferry/adapters/*.py` extension_instructions).
-
-## Explicitly not claimable
-
-- **"Claude Code natively scans `~/.agents/skills/`"** — not verified and
-  not claimed; Claude skills are rendered to `~/.claude/skills/`.
-- **"DSH supports `@path` imports in AGENTS.md"** — unverified; graded
-  `degraded` under the `include` strategy.
-- **"Any http/sse MCP server is auto-configurable"** — v1 renders only
-  `stdio`; everything else is `manual` with per-target instructions.
-- **Native evidence on Windows** — the independent Windows acceptance record
-  passes the v1 lifecycle and DSH process checks, with explicit skips and
-  limitations documented there. CI green on `windows-latest` remains
-  automated shape evidence, not a substitute for that native record.
-
-## How to change a grade
-
-1. Record the new evidence in
-   [acceptance/macos-native.md](acceptance/macos-native.md) (or the Windows
-   record) with date, command, and observed output.
-2. Update this table and the adapter's grade functions.
-3. Add or update the regression test that asserts the rendered shape.
+To check a synthetic declaration, inspect `codex mcp get NAME --json`, `claude mcp get NAME` or `dsh --profile PROFILE --dump-config` in an isolated home. Verify the expected command and arguments privately. A successful lookup establishes configuration discovery only. Server start, model invocation and an active session's Skill selection require separate tests.

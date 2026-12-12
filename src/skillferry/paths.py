@@ -24,3 +24,18 @@ def is_linklike(path: Path) -> bool:
     except (FileNotFoundError, OSError):
         return False
     return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def claude_directory(override: Path | str | None, home: Path) -> Path:
+    configured = override or os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_HOME")
+    directory = Path(configured).expanduser() if configured else home / ".claude"
+    if is_linklike(directory):
+        raise ValueError("Claude home may not be a symlink or junction")
+    return directory.resolve()
+
+
+def claude_config(directory: Path) -> Path:
+    """Standard user settings live beside .claude. Custom config roots are self-contained."""
+    if directory.name == ".claude":
+        return directory.parent / ".claude.json"
+    return directory / ".claude.json"

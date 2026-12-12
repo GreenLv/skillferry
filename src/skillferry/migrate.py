@@ -12,11 +12,17 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-import tomlkit
-
-from .importers.base import copy_tree, empty_manifests, prepare_output
+from .importers.base import (
+    ImportReport,
+    empty_manifests,
+    import_skills,
+    prepare_output,
+    registry_entries,
+    workspace_manifest_text,
+    write_registry,
+)
 from .paths import is_linklike
-from .secrets import looks_like_secret
+from .workspace import _safe_relative
 
 
 @dataclass(frozen=True)
@@ -42,7 +48,7 @@ class MigrationReport:
 
 
 def _read_sync_toml(bundle: Path) -> dict:
-    manifest = bundle / "sync.toml"
+    manifest = _safe_relative(bundle, "sync.toml", "sync.toml")
     if not manifest.is_file():
         raise ValueError(f"not a codex-profile-sync bundle (missing sync.toml): {bundle}")
     with manifest.open("rb") as handle:
@@ -50,71 +56,18 @@ def _read_sync_toml(bundle: Path) -> dict:
 
 
 def _registry_from_config(bundle: Path, report: MigrationReport) -> dict[str, dict]:
-    entries: dict[str, dict] = {}
-    for relative in ("config/common.toml",):
-        path = bundle / relative
-        if not path.is_file():
-            continue
-        with path.open("rb") as handle:
-            config = tomllib.load(handle)
-        servers = config.get("mcp_servers", {})
-        if not isinstance(servers, dict):
-            continue
-        for name, server in sorted(servers.items()):
-            if name == "node_repl":
-                report.notes.append(
-                    MigrationNote("skipped", f"mcp:{name}", "Codex-owned embedded server")
-                )
-                continue
-            if not isinstance(server, dict) or not isinstance(server.get("command"), str):
-                report.notes.append(
-                    MigrationNote("skipped", f"mcp:{name}", "unrecognized server shape")
-                )
-                continue
-            entry: dict = {"command": server["command"]}
-            args = server.get("args", [])
-            if args and isinstance(args, list) and all(
-                isinstance(item, str) for item in args
-            ):
-                entry["args"] = list(args)
-            refs: dict[str, str] = {}
-            for key, value in sorted((server.get("env") or {}).items()):
-                if not isinstance(key, str) or not isinstance(value, str):
-                    continue
-                refs[key] = f"secret:env/{key}"
-                if looks_like_secret(value):
-                    report.notes.append(
-                        MigrationNote(
-                            "converted",
-                            f"mcp:{name}.env.{key}",
-                            "credential value became a secret:env reference",
-                        )
-                    )
-            if refs:
-                entry["env"] = refs
-            entries[str(name)] = entry
+    path = _safe_relative(bundle, "config/common.toml", "config")
+    if not path.is_file():
+        return {}
+    with path.open("rb") as handle:
+        config = tomllib.load(handle)
+    servers = config.get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("invalid legacy MCP settings")
+    draft = ImportReport("codex", report.output)
+    entries = registry_entries(servers, draft, codex=True)
+    report.notes.extend(MigrationNote(item.action, item.rel, item.note) for item in draft.findings)
     return entries
-
-
-def _write_registry(destination: Path, entries: dict[str, dict]) -> None:
-    document = tomlkit.document()
-    servers = tomlkit.table()
-    for name, entry in entries.items():
-        table = tomlkit.table()
-        table["command"] = entry["command"]
-        if entry.get("args"):
-            args = tomlkit.array()
-            for item in entry["args"]:
-                args.append(item)
-            table["args"] = args
-        if entry.get("env"):
-            env = tomlkit.table()
-            for key, ref in sorted(entry["env"].items()):
-                env[key] = ref
-            table["env"] = env
-        servers[name] = table
-    document["servers"] = servers
-    (destination / "mcp" / "servers.toml").write_text(tomlkit.dumps(document), encoding="utf-8")
 
 
 def migrate_codex_profile_sync(bundle: Path, output: Path) -> MigrationReport:
@@ -130,11 +83,12 @@ def migrate_codex_profile_sync(bundle: Path, output: Path) -> MigrationReport:
     skills = data.get("skills", {})
     skills_enabled = bool(skills.get("enabled", False)) if isinstance(skills, dict) else False
     skills_rel = str(skills.get("directory", "skills")) if isinstance(skills, dict) else "skills"
-    skills_dir = bundle / skills_rel
+    skills_dir = _safe_relative(bundle, skills_rel, "skills.directory")
     if skills_enabled and skills_dir.is_dir():
-        copy_tree(skills_dir, destination / "skills", label=str(skills_dir))
-        report.notes.append(
-            MigrationNote("copied", "skills", "skill directory migrated as-is")
+        draft = ImportReport("codex", destination)
+        import_skills(skills_dir, draft)
+        report.notes.extend(
+            MigrationNote(item.action, item.rel, item.note) for item in draft.findings
         )
     else:
         report.notes.append(
@@ -154,37 +108,13 @@ def migrate_codex_profile_sync(bundle: Path, output: Path) -> MigrationReport:
 
     entries = _registry_from_config(bundle, report)
     if entries:
-        _write_registry(destination, entries)
+        write_registry(destination, entries)
         report.notes.append(
             MigrationNote("copied", "mcp/servers.toml", f"{len(entries)} server(s) converted")
         )
 
     manifest = destination / "workspace.toml"
-    manifest.write_text(
-        """schema_version = 1
-
-[skills]
-directory = "skills"
-default_targets = ["codex", "claude", "dsh"]
-
-[instructions]
-common = "instructions/global.md"
-
-[mcp]
-registry = "mcp/servers.toml"
-
-[extensions]
-manifest = "extensions/manifest.toml"
-
-[overlays]
-platform_dir = "overlays/platform"
-target_dir = "overlays/target"
-
-[protect]
-paths = []
-""",
-        encoding="utf-8",
-    )
+    manifest.write_text(workspace_manifest_text(), encoding="utf-8")
     report.notes.append(
         MigrationNote(
             "written",

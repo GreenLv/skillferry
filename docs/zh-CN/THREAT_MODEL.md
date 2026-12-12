@@ -1,68 +1,34 @@
-# 安全威胁模型（Threat Model）
+# 保护工作区与客户端数据
 
-skillferry 搬运的是**能力定义**——从不搬运秘密，从不搬运机器状态。本文档
-列出资产、信任边界、设计上拒绝的威胁，以及明确不在范围内的事项。
+[English](../THREAT_MODEL.md) · [安全策略](../../SECURITY.zh-CN.md) · [恢复指南](UPGRADE.md)
 
-## 资产与信任边界
+使用陌生工作区前，请像审查代码一样检查指令、Skill 脚本、MCP 命令与参数。摘要只能确认文件是否与选定的版本一致，无法判断代码本身是否安全。
 
-| 层 | 内容 | 存储位置 | 敏感度 |
-| --- | --- | --- | --- |
-| 公共引擎（本仓库） | 代码、文档、种子 skills、starter 示例 | Git / PyPI | 公开 |
-| workspace | `workspace.toml`、skills、instructions、MCP 模板、扩展清单、overlays | 用户自己的 Git 仓库 | 用户自选——schema 让*安全默认值*可强制执行 |
-| 本地机器状态 | 解析后的秘密、所有权账本、备份 | `SKILLFERRY_STATE_DIR`（平台状态目录，0700/0600）与各 Agent 自己的配置目录 | 私有，绝不导出 |
+## 哪些数据应保密
 
-解析后的秘密值**唯一**会出现的场所，是 Agent 自身读取的本地运行时配置
-文件（例如 `~/.codex/config.toml`），并使用受限权限与脱敏备份。
+| 数据 | 处理方式 |
+| --- | --- |
+| 凭据 | MCP 环境设置只能写 `secret:env/NAME` 或 `secret:file/PATH` 引用。实际值不要进入 Git、命令行参数、指令或 Skill 文件。 |
+| 客户端配置 | 客户端可能需要明文值。只有应用时才会解析引用。比较配置时会读取现有目标文件。请保护客户端目录和备份。 |
+| 状态目录 | 所有权账本记录目标位置、摘要、受管的非秘密字段与引用。原始备份逐字节保存旧文件，可能包含凭据。恢复清单和报告也可能暴露目录信息，请勿公开。 |
+| 主机及私有设置 | 主机覆盖配置和 `workspace.local.toml` 不应提交到 Git。导出会排除这些配置和所有配置层引用的秘密文件，包括当前未启用的覆盖层。 |
 
-## 设计上拒绝的威胁
+## 分享前
 
-1. **秘密进入 workspace。** `workspace.toml` / `mcp/servers.toml` 的 env 值
-   必须匹配 `secret:env/NAME` 或 `secret:file/PATH`；任何其他内容都会在任何
-   plan 构建之前于 schema 校验阶段失败
-   （`src/skillferry/workspace.py`，`tests/test_workspace.py` 中的负向测试）。
-   导入与迁移的 skill 树在复制前先被检查；检测到的凭据内容、运行时状态
-   文件名、不透明二进制与软链接都会被拒绝，而不会被标为可移植。
-2. **秘密通过导出泄露。** 可共享导出（`skillferry export <目标目录>`）逐文件
-   扫描凭据形态内容并禁止软链接；对无法检查的不透明二进制拒绝导出，发现任何问题即整体拒绝，
-   且永不展开引用（`src/skillferry/secrets.py`，`tests/test_export_audit.py`）。
-3. **秘密通过报告/日志泄露。** `plan --json` / `doctor --json` 只输出引用；
-   渲染后的值永远到不了 `public_dict()`
-   （`test_env_secret_lands_only_in_local_config`）。
-4. **秘密通过备份泄露。** 备份以 0600 存放在本地状态目录下，每个文本备份
-   都有一份凭据脱敏副本供人工查看，原始副本保留精确回滚能力
-   （`src/skillferry/io_ops.py`，`test_backups_redact_secrets`）。
-5. **静默覆盖。** 每个受管路径都在本地所有权账本中做哈希跟踪。未登记的
-   本地内容、被本地修改的受管内容、以及与生成条目撞名的手写条目都是冲突
-   （exit 3）——只能用显式的 `--resolve ...=adopt|overwrite|keep-local`
-   解决。
-6. **机器状态接管。** `[protect]` 加上各适配器的受保护名称（auth、历史、
-   会话、sqlite、缓存、嵌入式服务器如 Codex 的 `node_repl`）永不受管；
-   schema 拒绝误声明（`tests/test_workspace.py`、`test_protected_mcp_server_never_managed`）。
-7. **基于路径的攻击。** 软链接与 Windows junction/reparse point 在
-   workspace、目标父目录和每次写入处都被拒绝；schema 拒绝绝对路径与 `..`；
-   导入与旧版迁移在复制前拒绝类链接路径；apply 操作被限制在声明过的受管
-   根目录内（`src/skillferry/io_ops.py`，`tests/test_plan_apply.py`）。
-8. **本地覆盖被意外公开。** `workspace.local.toml` 被 gitignore、从导出中
-   排除，其文件名也被 `scripts/audit_public_tree.py` 禁止。
-9. **多目标部分失败。** apply 按目标组回滚；一个目标失败会恢复所有已写
-   内容（`test_rollback_restores_targets_on_failure`）。
+1. 先导入空目录生成草稿。未知元数据、无法审查的文件、可疑内容和省略的设置需要人工核查。能识别出凭据参数的命令会被拒绝。普通参数也可能携带隐私。
+2. 在工作区运行 `skillferry export DESTINATION`。导出会拒绝 MCP 环境设置中的明文值，审查实际选中的字节，排除已知缓存和运行时文件，并在单独目录准备结果。可分享配置中的文件引用必须使用相对路径。可用 `--forbid TEXT` 排除额外的非敏感短语。不要把真实秘密放进命令行。
+3. 逐项检查文件名和内容。文本扫描无法证明绝对安全。普通文件名下的无关笔记也可能被复制。导出范围不能只靠 Git 忽略规则判断。
 
-## v1 已承认、未完全缓解的威胁
+## 写入前
 
-- **workspace 内容的供应链。** skillferry 应用 workspace 声明的内容。恶意
-  workspace 可以把 MCP 指向任意本地命令。缓解：可移植性等级与 `plan`
-  预览是必读的；未来版本将加入签名/lockfile 溯源（路线图 B）。
-- **拥有用户账户的本地攻击者。** skillferry 假定操作系统账户边界。它不会
-  在静态存储上对解析后的秘密做超出文件权限的再加密；它不是秘密管理器。
-- **Claude Code 的 `~/.claude.json` 是单一用户级 JSON 文件。** skillferry
-  保留它不管理的每个键，但会用规范化格式重写该文件（等级备注中如实说明；
-  `tests` 断言其他键存活）。备份 + 脱敏副本覆盖恢复。
-- **Windows ACL 语义。** POSIX 模式位不能映射到 Windows；在 Windows 上，
-  秘密以默认 ACL 落入配置文件。Windows 原生验收已通过，但该限制在单独记录中
-  明确说明（[docs/acceptance/windows-native.md](../acceptance/windows-native.md)），
-  不能从 macOS 或 CI 结果推断。
+- 预览只检查引用格式和来源是否可用，无需解析秘密值就能识别字段名变化。`doctor --strict` 会将待核验的比较视为错误。写入时，若秘密已轮换且无法通过旧引用验证，工具可能在备份和写入前报告冲突。
+- 每个适配器都保护保留名称并检查受管目录。工作区路径不能通过上级目录跳出范围。工具会在检查点拒绝符号链接和 Windows 目录联接。请确保工作区、状态目录和目标目录都由可信用户控制。
+- 所有权与实际目标位置绑定。共享目录的使用方需要共用一个状态目录。确认覆盖前应比较本地修改与源码。受保护的条目或其他工作区管理的内容无法通过此方式强行覆盖。
 
-## 范围外
+## 写入失败后
 
-会话/记忆同步、凭据存储与轮换、秘密的网络分发、SSH 目标（v1.x）、Agent
-运行时状态（信任、市场、历史）明确不是功能；`[protect]` 强制执行边界。
+共用状态目录的应用操作会互斥执行。工具重新检查输入，记录备份和原权限，再逐个替换文件。POSIX 系统上的原始备份权限为 `0600`。Windows 使用限制为当前账号访问的备份目录。客户端文件仍受目标目录访问控制影响。脱敏摘要不包含原文。
+
+工具会逆序尝试恢复文件和账本。若恢复期间发现新修改，会保留新内容并报告未恢复项。请私下核对[恢复清单](UPGRADE.md#恢复之前的安装)。逐个替换文件无法完全防范其他编辑器同时写入、断电或同一账号下的其他进程。请保留独立备份，尽量避免并发编辑。
+
+[导入导出测试](../../tests/test_portable_inputs.py)、[写入与回滚测试](../../tests/test_transactions.py)和[适配器测试](../../tests/test_adapter_contracts.py)使用合成数据验证上述边界。

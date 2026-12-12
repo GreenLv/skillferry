@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import socket
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import tomlkit
@@ -73,7 +73,7 @@ def _string_list(
 ) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise WorkspaceError(f"{label} must be an array of strings")
-    if len(set(value)) != len(value):
+    if not label.endswith(".args") and len(set(value)) != len(value):
         raise WorkspaceError(f"{label} contains duplicate entries")
     if choices is not None:
         unknown = sorted(set(value) - set(choices))
@@ -86,16 +86,22 @@ def _safe_relative(root: Path, raw: str, label: str) -> Path:
     if not isinstance(raw, str) or not raw:
         raise WorkspaceError(f"{label} must be a non-empty relative path")
     pure = PurePosixPath(raw)
-    if pure.is_absolute() or ".." in pure.parts:
+    if (
+        not pure.parts
+        or pure.is_absolute()
+        or PureWindowsPath(raw).drive
+        or ".." in pure.parts
+        or "\\" in raw
+        or ":" in raw
+        or "\x00" in raw
+    ):
         raise WorkspaceError(f"{label} must stay inside the workspace: {raw!r}")
     path = root.joinpath(*pure.parts)
     current = root
     for part in pure.parts:
         current = current / part
         if is_linklike(current):
-            raise WorkspaceError(
-                f"{label} may not traverse a symlink or junction: {raw}"
-            )
+            raise WorkspaceError(f"{label} may not traverse a symlink or junction: {raw}")
     return path
 
 
@@ -106,15 +112,59 @@ def _no_symlinks_below(root: Path, label: str) -> None:
         raise WorkspaceError(f"{label} may not be a symlink or junction: {root}")
     for entry in root.rglob("*"):
         if is_linklike(entry):
-            raise WorkspaceError(
-                f"{label} may not contain symlinks or junctions: {entry}"
-            )
+            raise WorkspaceError(f"{label} may not contain symlinks or junctions: {entry}")
 
 
 @dataclass(frozen=True)
 class SkillsSection:
     directory: Path
     default_targets: tuple[str, ...]
+    routes: dict[str, SkillRoute] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SkillRoute:
+    targets: tuple[str, ...] | None = None
+    requires: tuple[str, ...] | None = None
+    paused: bool = False
+    version: str | None = None
+    sha256: str | None = None
+
+
+def _only(table: dict, allowed: set[str], label: str) -> None:
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise WorkspaceError(f"{label} has unsupported keys: {unknown}")
+
+
+def _routes(table: dict) -> dict[str, SkillRoute]:
+    result = {}
+    for name, raw in _require_mapping(table, "skills.routes").items():
+        label = f"skills.routes.{name}"
+        if not SKILL_NAME_RE.fullmatch(name) or len(name) > 64:
+            raise WorkspaceError("invalid skill route name")
+        rule = _require_mapping(raw, label)
+        _only(rule, {"targets", "requires", "paused", "version", "sha256"}, label)
+        targets = requires = None
+        if "targets" in rule:
+            targets = _string_list(rule["targets"], label + ".targets", choices=SUPPORTED_TARGETS)
+            if not targets:
+                raise WorkspaceError(f"{label}.targets cannot be empty")
+        if "requires" in rule:
+            requires = _string_list(rule["requires"], label + ".requires")
+            if any(not SKILL_NAME_RE.fullmatch(item) for item in requires):
+                raise WorkspaceError(f"{label}: invalid dependency name")
+        paused = rule.get("paused", False)
+        if not isinstance(paused, bool):
+            raise WorkspaceError(f"{label}.paused must be a boolean")
+        version, digest = rule.get("version"), rule.get("sha256")
+        if version is not None or digest is not None:
+            if not VERSION_RE.fullmatch(_string(version, label + ".version")):
+                raise WorkspaceError(f"{label}: invalid version")
+            if not re.fullmatch("[a-f0-9]{64}", _string(digest, label + ".sha256")):
+                raise WorkspaceError(f"{label}: expected a lowercase SHA-256 digest")
+        result[name] = SkillRoute(targets, requires, paused, version, digest)
+    return result
 
 
 @dataclass(frozen=True)
@@ -188,18 +238,22 @@ def _load_document(path: Path, label: str) -> dict[str, Any]:
     try:
         return _plain(tomlkit.parse(path.read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:
-        raise WorkspaceError(f"cannot parse {label}: {exc}") from exc
+        raise WorkspaceError(f"cannot parse {label} as TOML") from exc
 
 
 def _parse_protect(value: Any, label: str) -> ProtectSection:
-    table = _require_mapping(value, label) if value else {}
+    table = _require_mapping(value, label)
+    _only(table, {"paths"}, label)
     paths = _string_list(table.get("paths", []), f"{label}.paths")
     for path in paths:
         pure = PurePosixPath(path)
-        if pure.is_absolute() or ".." in pure.parts or "*" in path:
-            raise WorkspaceError(
-                f"{label}.paths entries must be relative, literal paths: {path!r}"
-            )
+        if (
+            not pure.parts
+            or pure.is_absolute()
+            or ".." in pure.parts
+            or any(c in path for c in "*:\\")
+        ):
+            raise WorkspaceError(f"{label}.paths entries must be relative, literal paths: {path!r}")
     return ProtectSection(paths)
 
 
@@ -212,9 +266,12 @@ def _parse_sections(
     extensions = _require_mapping(data.get("extensions", {}), "extensions")
     overlays = _require_mapping(data.get("overlays", {}), "overlays")
 
-    skills_directory = _safe_relative(
-        root, str(skills.get("directory", "skills")), "skills.directory"
-    )
+    _only(skills, {"directory", "default_targets", "routes"}, "skills")
+    _only(instructions, {"common", "blocks", "strategy"}, "instructions")
+    _only(mcp, {"registry"}, "mcp")
+    _only(extensions, {"manifest"}, "extensions")
+    _only(overlays, {"platform_dir", "target_dir", "host_dir"}, "overlays")
+    skills_directory = _safe_relative(root, skills.get("directory", "skills"), "skills.directory")
     default_targets = _string_list(
         skills.get("default_targets", list(SUPPORTED_TARGETS)),
         "skills.default_targets",
@@ -227,38 +284,42 @@ def _parse_sections(
     if strategy not in RULE_STRATEGIES:
         raise WorkspaceError(f"instructions.strategy must be one of {RULE_STRATEGIES}")
     common = (
-        _safe_relative(root, str(instructions["common"]), "instructions.common")
-        if instructions.get("common")
+        _safe_relative(root, instructions["common"], "instructions.common")
+        if "common" in instructions
         else None
     )
     blocks_table = _require_mapping(instructions.get("blocks", {}), "instructions.blocks")
     blocks: dict[str, Path] = {}
     for name, raw in blocks_table.items():
-        if not isinstance(name, str) or not name or name != name.strip():
-            raise WorkspaceError(f"instructions.blocks keys must be non-empty names: {name!r}")
-        blocks[name] = _safe_relative(root, str(raw), f"instructions.blocks.{name}")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or (name == "global" and common):
+            raise WorkspaceError(f"invalid or duplicate block name: {name!r}")
+        blocks[name] = _safe_relative(root, raw, f"instructions.blocks.{name}")
     if common is None and not blocks:
         raise WorkspaceError("instructions must declare 'common' or at least one block")
 
-    registry = _safe_relative(root, str(mcp.get("registry", "mcp/servers.toml")), "mcp.registry")
+    registry = _safe_relative(root, mcp.get("registry", "mcp/servers.toml"), "mcp.registry")
     manifest = _safe_relative(
-        root, str(extensions.get("manifest", "extensions/manifest.toml")),
+        root,
+        extensions.get("manifest", "extensions/manifest.toml"),
         "extensions.manifest",
     )
     platform_dir = _safe_relative(
-        root, str(overlays.get("platform_dir", "overlays/platform")),
+        root,
+        overlays.get("platform_dir", "overlays/platform"),
         "overlays.platform_dir",
     )
     target_dir = _safe_relative(
-        root, str(overlays.get("target_dir", "overlays/target")), "overlays.target_dir"
+        root, overlays.get("target_dir", "overlays/target"), "overlays.target_dir"
     )
     host_dir = (
-        _safe_relative(root, str(overlays["host_dir"]), "overlays.host_dir")
-        if overlays.get("host_dir")
+        _safe_relative(root, overlays["host_dir"], "overlays.host_dir")
+        if "host_dir" in overlays
         else None
     )
     return {
-        "skills": SkillsSection(skills_directory, default_targets),
+        "skills": SkillsSection(
+            skills_directory, default_targets, _routes(skills.get("routes", {}))
+        ),
         "instructions": InstructionsSection(common, blocks, strategy),
         "mcp": McpSection(registry),
         "extensions": ExtensionsSection(manifest),
@@ -270,6 +331,7 @@ def _parse_sections(
 def _split_mcp_overlay(value: Any, label: str) -> dict[str, dict[str, Any]]:
     """Overlay ``[mcp]`` may only contain ``servers.<name>`` partial tables."""
     table = _require_mapping(value, label)
+    _only(table, {"servers"}, label)
     servers = _require_mapping(table.get("servers", {}), f"{label}.servers")
     overrides: dict[str, dict[str, Any]] = {}
     for name, spec in servers.items():
@@ -296,6 +358,7 @@ def load_workspace(
     platform: str,
     hostname: str | None = None,
     allow_local: bool = True,
+    base_only: bool = False,
 ) -> Workspace:
     if target not in SUPPORTED_TARGETS:
         raise WorkspaceError(f"unsupported target: {target}")
@@ -311,7 +374,7 @@ def load_workspace(
 
     provenance: dict[str, list[str]] = {}
     base = _load_document(manifest, "workspace.toml")
-    if base.get("schema_version") != SCHEMA_VERSION:
+    if type(base.get("schema_version")) is not int or base["schema_version"] != SCHEMA_VERSION:
         raise WorkspaceError("workspace.toml schema_version must be 1")
     unknown = sorted(set(base) - set(TOP_LEVEL_KEYS))
     if unknown:
@@ -323,14 +386,12 @@ def load_workspace(
     overlays = sections["overlays"]
 
     merged = {key: value for key, value in base.items() if key != "schema_version"}
-    merged.pop("mcp", None)
-    merged.pop("extensions", None)
     mcp_overrides: dict[str, dict[str, Any]] = {}
     extension_overrides: dict[str, dict[str, Any]] = {}
     overlay_sources: list[str] = []
 
     def apply_overlay(path: Path, label: str) -> None:
-        if not path.exists():
+        if base_only or not path.exists():
             return
         document = _load_document(path, label)
         unknown_overlay = sorted(set(document) - set(OVERLAY_KEYS))
@@ -339,27 +400,33 @@ def load_workspace(
         mcp_part = document.pop("mcp", None)
         ext_part = document.pop("extensions", None)
         _deep_merge(merged, document, provenance, label)
-        if mcp_part:
+        if mcp_part is not None:
             for name, spec in _split_mcp_overlay(mcp_part, f"{label}.mcp").items():
                 current = mcp_overrides.setdefault(name, {})
                 _deep_merge(current, spec, provenance, label, f"mcp.servers.{name}")
-        if ext_part:
+        if ext_part is not None:
             for name, spec in _split_extension_overlay(ext_part, f"{label}.extensions").items():
                 current = extension_overrides.setdefault(name, {})
                 _deep_merge(current, spec, provenance, label, f"extensions.{name}")
         overlay_sources.append(label)
 
     apply_overlay(overlays.target_dir / f"{target}.toml", f"overlays/target/{target}.toml")
-    apply_overlay(
-        overlays.platform_dir / f"{platform}.toml", f"overlays/platform/{platform}.toml"
-    )
-    if overlays.host_dir is not None:
+    apply_overlay(overlays.platform_dir / f"{platform}.toml", f"overlays/platform/{platform}.toml")
+    if overlays.host_dir is not None and not base_only:
         host = hostname if hostname is not None else socket.gethostname()
-        apply_overlay(overlays.host_dir / f"{host}.toml", f"overlays/host/{host}.toml")
+        if not host or "/" in host or "\\" in host or ":" in host or host in (".", ".."):
+            raise WorkspaceError("invalid overlay hostname")
+        apply_overlay(overlays.host_dir / f"{host}.toml", "host overlay")
     if allow_local:
         apply_overlay(root / "workspace.local.toml", "workspace.local.toml")
 
     sections = _parse_sections(root, merged, provenance)
+    for name, key, path in (
+        ("mcp", "registry", sections["mcp"].registry),
+        ("extensions", "manifest", sections["extensions"].manifest),
+    ):
+        if key in base.get(name, {}) and not path.is_file():
+            raise WorkspaceError(f"missing declared {name}.{key}")
     return Workspace(
         root=root,
         target=target,
@@ -417,10 +484,11 @@ class Skill:
     targets: tuple[str, ...] | None
     version: str | None
     files: dict[str, Path]  # relative posix path -> absolute source file
+    requires: tuple[str, ...] = ()
 
 
-def _read_skill_frontmatter(skill_md: Path) -> dict[str, Any]:
-    text = skill_md.read_text(encoding="utf-8")
+def _read_skill_frontmatter(skill_md: Path, content: bytes | None = None) -> dict[str, Any]:
+    text = (skill_md.read_bytes() if content is None else content).decode("utf-8")
     lines = text.splitlines()
     if not lines or lines[0] != "---":
         raise WorkspaceError(f"{skill_md}: SKILL.md must start with YAML frontmatter")
@@ -434,7 +502,9 @@ def _read_skill_frontmatter(skill_md: Path) -> dict[str, Any]:
             continue
         match = re.match(r"^([A-Za-z0-9_-]+):\s*(.+)$", line)
         if not match:
-            raise WorkspaceError(f"{skill_md}: unsupported frontmatter line: {line!r}")
+            raise WorkspaceError(f"{skill_md}: unsupported frontmatter line")
+        if match.group(1) in fields:
+            raise WorkspaceError(f"{skill_md}: duplicate frontmatter key")
         fields[match.group(1)] = match.group(2).strip()
     return fields
 
@@ -456,13 +526,51 @@ def _parse_targets_field(raw: str | None, label: str) -> tuple[str, ...] | None:
     return tuple(items)
 
 
+def skill_dependencies(front: dict, label: str) -> tuple[str, ...]:
+    raw = front.get("requires", "").strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1].strip()
+    if not raw:
+        return ()
+    result = tuple(part.strip().strip("'\"") for part in raw.split(","))
+    if len(set(result)) != len(result) or any(not SKILL_NAME_RE.fullmatch(n) for n in result):
+        raise WorkspaceError(f"{label}: invalid requires list")
+    return result
+
+
+def skill_metadata(skill_md: Path, content: bytes | None = None):
+    front = _read_skill_frontmatter(skill_md, content)
+    name = str(front.get("name", "")).strip()
+    if not SKILL_NAME_RE.fullmatch(name) or len(name) > 64:
+        raise WorkspaceError(f"{skill_md}: invalid skill name")
+    if name != skill_md.parent.name:
+        raise WorkspaceError(f"{skill_md}: name does not match folder")
+    description = str(front.get("description", "")).strip()
+    if not description:
+        raise WorkspaceError(f"{skill_md}: empty description")
+    if set(front) - {"name", "description", "targets", "version", "requires"}:
+        raise WorkspaceError(
+            f"{skill_md}: unsupported frontmatter keys "
+            f"{sorted(set(front) - {'name', 'description', 'targets', 'version', 'requires'})}"
+        )
+    targets = _parse_targets_field(front.get("targets"), f"{skill_md}: targets")
+    version = front.get("version")
+    if version is not None and not VERSION_RE.fullmatch(str(version)):
+        raise WorkspaceError(f"{skill_md}: invalid version")
+    return name, description, targets, version, skill_dependencies(front, name)
+
+
 def load_skills(ws: Workspace) -> dict[str, Skill]:
+    from .transfer import ignored, private, walk_files
+
     directory = ws.skills.directory
-    if not directory.exists():
-        return {}
+    if not directory.is_dir():
+        raise WorkspaceError("skills.directory is missing")
     _no_symlinks_below(directory, "skills.directory")
     skills: dict[str, Skill] = {}
     for child in sorted(directory.iterdir()):
+        if ignored(child.name):
+            continue
         if not child.is_dir():
             if child.name not in IGNORED_SKILL_NAMES:
                 raise WorkspaceError(f"skills.directory may only contain skill dirs: {child}")
@@ -472,26 +580,11 @@ def load_skills(ws: Workspace) -> dict[str, Skill]:
         skill_md = child / "SKILL.md"
         if not skill_md.is_file():
             raise WorkspaceError(f"{child}: missing SKILL.md")
-        front = _read_skill_frontmatter(skill_md)
-        name = str(front.get("name", "")).strip()
-        if not SKILL_NAME_RE.fullmatch(name) or len(name) > 64:
-            raise WorkspaceError(f"{skill_md}: invalid skill name {name!r}")
-        if name != child.name:
-            raise WorkspaceError(f"{skill_md}: name {name!r} does not match folder")
-        description = str(front.get("description", "")).strip()
-        if not description:
-            raise WorkspaceError(f"{skill_md}: empty description")
-        if set(front) - {"name", "description", "targets", "version"}:
-            raise WorkspaceError(
-                f"{skill_md}: unsupported frontmatter keys "
-                f"{sorted(set(front) - {'name', 'description', 'targets', 'version'})}"
-            )
-        targets = _parse_targets_field(front.get("targets"), f"{skill_md}: targets")
-        version = front.get("version")
-        if version is not None and not VERSION_RE.fullmatch(str(version)):
-            raise WorkspaceError(f"{skill_md}: invalid version {version!r}")
+        name, description, targets, version, requires = skill_metadata(skill_md)
         files: dict[str, Path] = {}
-        for path in sorted(child.rglob("*")):
+        for path in walk_files(child):
+            if private(path.name):
+                raise WorkspaceError(f"{name}: private file or directory in Skill")
             if path.is_file() and path.name not in IGNORED_SKILL_NAMES:
                 files[path.relative_to(child).as_posix()] = path
         skills[name] = Skill(
@@ -501,6 +594,7 @@ def load_skills(ws: Workspace) -> dict[str, Skill]:
             targets=targets,
             version=str(version) if version is not None else None,
             files=files,
+            requires=requires,
         )
     return skills
 
@@ -528,7 +622,10 @@ def _parse_server_spec(
     command = _string(table.get("command"), f"{label}.command")
     if not command.strip():
         raise WorkspaceError(f"{label}.command may not be empty")
+    from .secrets import check_command
+
     args = _string_list(table.get("args", []), f"{label}.args")
+    check_command(command, args, label)
     transport = str(table.get("transport", "stdio"))
     if transport not in TRANSPORTS:
         raise WorkspaceError(f"{label}.transport must be one of {TRANSPORTS}")
@@ -617,30 +714,38 @@ def load_mcp_registry(ws: Workspace) -> dict[str, ServerSpec]:
     try:
         document = _plain(tomlkit.parse(registry.read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:
-        raise WorkspaceError(f"cannot parse {registry}: {exc}") from exc
+        raise WorkspaceError("cannot parse MCP registry") from exc
     servers = _require_mapping(document.get("servers", {}), f"{registry}: servers")
     unknown_top = sorted(set(document) - {"servers"})
     if unknown_top:
         raise WorkspaceError(f"{registry} has unknown keys: {unknown_top}")
 
+    if set(ws.mcp_overrides) - set(servers):
+        raise WorkspaceError("overlay references an unknown MCP service")
     result: dict[str, ServerSpec] = {}
     for name, table in servers.items():
-        parsed = _parse_server_spec(
-            str(name), _require_mapping(table, f"servers.{name}"), ws=ws,
+        _parse_server_spec(
+            str(name),
+            _require_mapping(table, f"servers.{name}"),
+            ws=ws,
             label=f"servers.{name}",
         )
-        platform_override = parsed["platform"].get(ws.platform, {})
-        spec: dict[str, Any] = {
-            key: value for key, value in parsed.items() if key != "platform"
-        }
+        spec = {k: v for k, v in table.items() if k != "platform"}
+        field = f"mcp.servers.{name}"
+        for platform_name, fields in table.get("platform", {}).items():
+            check = {**spec, **fields}
+            _parse_server_spec(name, check, ws=ws, label=f"{field}.platform.{platform_name}")
         _deep_merge(
-            spec, platform_override, {}, f"mcp/servers.toml servers.{name}.platform.{ws.platform}",
-            f"servers.{name}",
+            spec,
+            table.get("platform", {}).get(ws.platform, {}),
+            ws.provenance,
+            f"registry.platform.{ws.platform}",
+            field,
         )
-        override = ws.mcp_overrides.get(str(name))
-        if override:
-            _deep_merge(spec, override, {}, f"overlay mcp.servers.{name}", f"servers.{name}")
-        spec["name"] = str(name)
+        override = ws.mcp_overrides.get(str(name), {})
+        _only(override, {"command", "args", "transport", "env", "targets"}, field)
+        _deep_merge(spec, override, {}, "overlay", field)
+        spec = _parse_server_spec(name, spec, ws=ws, label=field)
         result[str(name)] = ServerSpec(
             name=str(name),
             command=str(spec["command"]),
@@ -678,24 +783,24 @@ def load_extensions(ws: Workspace) -> dict[str, Extension]:
             )
         return {}
     if is_linklike(manifest):
-        raise WorkspaceError(
-            f"extensions.manifest may not be a symlink or junction: {manifest}"
-        )
+        raise WorkspaceError(f"extensions.manifest may not be a symlink or junction: {manifest}")
     try:
         document = _plain(tomlkit.parse(manifest.read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:
-        raise WorkspaceError(f"cannot parse {manifest}: {exc}") from exc
+        raise WorkspaceError("cannot parse extension manifest") from exc
     extensions = _require_mapping(document.get("extensions", {}), f"{manifest}: extensions")
     unknown_top = sorted(set(document) - {"extensions"})
     if unknown_top:
         raise WorkspaceError(f"{manifest} has unknown keys: {unknown_top}")
 
+    if set(ws.extension_overrides) - set(extensions):
+        raise WorkspaceError("overlay references an unknown extension")
     result: dict[str, Extension] = {}
     for name, raw in extensions.items():
         spec = _require_mapping(raw, f"extensions.{name}")
         override = ws.extension_overrides.get(str(name), {})
         if override:
-            spec = {**spec, **override}
+            _deep_merge(spec, override, {}, "overlay", f"extensions.{name}")
         if not isinstance(name, str) or not name.strip():
             raise WorkspaceError(f"{manifest}: invalid extension name {name!r}")
         version = str(spec.get("version", ""))
@@ -775,6 +880,8 @@ def validate_workspace(
             if sys.platform.startswith("win")
             else "linux"
         )
+    from .routing import select
+
     lines: list[str] = []
     for target in targets:
         ws = load_workspace(
@@ -782,6 +889,7 @@ def validate_workspace(
         )
         _validate_protect_declarations(ws)
         skills = load_skills(ws)
+        select(ws, skills)
         servers = load_mcp_registry(ws)
         extensions = load_extensions(ws)
         lines.append(

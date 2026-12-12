@@ -3,138 +3,86 @@
 [![CI](https://github.com/GreenLv/skillferry/actions/workflows/ci.yml/badge.svg)](https://github.com/GreenLv/skillferry/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/GreenLv/skillferry)](https://github.com/GreenLv/skillferry/releases)
 [![PyPI](https://img.shields.io/pypi/v/skillferry)](https://pypi.org/project/skillferry/)
-[![License](https://img.shields.io/github/license/GreenLv/skillferry)](LICENSE)
+[![License](https://img.shields.io/github/license/GreenLv/skillferry)](https://github.com/GreenLv/skillferry/blob/main/LICENSE)
 
-[简体中文](README.zh-CN.md) | [Distribution](docs/distribution.md) | [Introduction](https://greenlv.github.io/blogs/new-machine-or-new-agent-why-do-your-skills-go-missing/) | [Changelog](CHANGELOG.md)
+[简体中文](https://github.com/GreenLv/skillferry/blob/main/README.zh-CN.md) · [Upgrade from 0.1.0](https://github.com/GreenLv/skillferry/blob/main/docs/UPGRADE.md) · [Changelog](https://github.com/GreenLv/skillferry/blob/main/CHANGELOG.md)
 
-Move skills, global instructions, and non-secret MCP templates between Codex, Claude Code, and DeepSeek Harness. skillferry keeps them in one Git-friendly workspace, shows what each target can load, and never copies credentials.
+Keep Skills, global instructions, and Model Context Protocol (MCP) server templates in one workspace for Codex, Claude Code, and DeepSeek Harness (DSH). In 0.2.0 you can preview and update one Skill and its dependencies while leaving unrelated Skills, rules, and servers alone.
 
-The latest published version is `0.1.0` on GitHub and PyPI.
+## Try one Skill
 
-## Install and try it
+Use Python 3.11 or later. This example creates a small workspace and installs a writing checklist for Codex. Codex and DSH share a Skill directory, so DSH may discover it too.
 
-Python 3.11 or newer is required.
-
-Install the CLI itself with `pipx`:
-
-```console
-$ pipx install skillferry==0.1.0
-$ skillferry init my-workspace
-$ cd my-workspace
+```sh
+pipx install skillferry==0.2.0
+skillferry --version
+skillferry init my-workspace
+cd my-workspace
+mkdir skills/check-draft
 ```
 
-The repository also contains two installable Agent Skills. Install those Skills with `npx skills add GreenLv/skillferry`; this does not install the Python CLI.
+Create `skills/check-draft/SKILL.md` with the following contents.
 
-Add skills under `skills/`, edit `instructions/global.md`, or declare MCP servers in `mcp/servers.toml`. Then review and apply the result:
-
-```console
-$ skillferry plan
-$ skillferry apply
-$ skillferry doctor
+```markdown
+---
+name: check-draft
+description: Check a draft for missing citations.
+version: 1.0.0
+---
+List claims that need a source. Leave the draft unchanged.
 ```
 
-`plan` never writes. `apply` stops if it finds a conflict and backs up every file it owns before changing it. `doctor` exits `0` when the rendered targets match the workspace, `2` for safe drift, and `3` for a conflict.
-
-## What skillferry moves
-
-- Skill directories, rendered into each target's native Skill location.
-- Global instructions, written as managed marker blocks or target-specific files.
-- MCP stdio templates whose environment values are secret references such as `secret:env/GITHUB_PERSONAL_ACCESS_TOKEN`.
-
-It does not move credentials, sessions, memories, authentication state, arbitrary plugins, caches, or an agent's complete home directory.
-
-## Start from an existing setup
-
-Import the supported parts of a Codex or Claude Code setup into a new workspace:
-
-```console
-$ skillferry import --from codex --output ~/agent-workspace
-$ skillferry plan --workspace ~/agent-workspace
+```sh
+skillferry plan --target codex --skill check-draft
+skillferry apply --target codex --skill check-draft
+skillferry doctor --target codex --skill check-draft
 ```
 
-The importer records only assets covered by the workspace schema. Review the generated files and every portability grade before running `apply`.
+The first preview should propose creating the file. Review the destination and confirm `apply`. A second preview should have no changes. `doctor` checks files and reports available commands. A running client can take longer to load a Skill. Without separate evidence, loading is `unknown`.
 
-To create a shareable copy, use:
+For a complete example, use the [starter workspace](https://github.com/GreenLv/skillferry/tree/main/examples/starter-workspace). The two [Agent Skills](https://github.com/GreenLv/skillferry/tree/main/skills) installed by `npx skills add GreenLv/skillferry` provide setup and release guidance. Install the Python CLI separately.
 
-```console
-$ skillferry export ~/agent-workspace-public
-```
+## Choose what to sync
 
-Export scans copied files for credential-shaped content, does not expand secret references, and refuses to write an unsafe result.
-
-## Portability grades
-
-`plan` reports one of these grades for every asset and target:
-
-| Grade | Meaning |
-| --- | --- |
-| `native` | The target loads the asset in its own format with no known loss. |
-| `translated` | skillferry converts the asset and names the transformation. |
-| `degraded` | The asset works with a stated limitation or incomplete verification. |
-| `manual` | skillferry prints instructions instead of writing the target. |
-| `unsupported` | The adapter does not apply the asset. |
-
-These grades describe loading behavior, not feature equivalence between agent products. The full rules are in the [portability contract](docs/PORTABILITY_CONTRACT.md).
-
-## Supported targets
-
-| Asset | Codex | Claude Code | DeepSeek Harness |
-| --- | --- | --- | --- |
-| Skills | `native` | `native` | `native` |
-| Global rules | `native` | `translated` | `native` |
-| MCP stdio | `translated` | `translated` | `translated` |
-| MCP HTTP/SSE | `manual` | `manual` | `manual` |
-| Extensions/plugins | `manual` | `manual` | `manual` |
-
-The exact target paths, loading evidence, and known losses are maintained in the [agent matrix](docs/AGENT_MATRIX.md).
-
-## Secrets, local edits, and rollback
-
-- Workspace MCP values must use `secret:env/...` or `secret:file/...` references. Resolved values are written only to the local target config.
-- A per-path hash ledger distinguishes generated changes from hand edits. Conflicts require `--resolve <id>=adopt|overwrite|keep-local`; they are never overwritten silently.
-- Backups stay local with mode `0600`. Redacted copies are also produced for inspection, and a failed multi-target apply rolls back the targets already changed.
-- `[protect]` declarations keep authentication, sessions, databases, caches, and other named paths outside workspace ownership.
-
-See the [threat model](docs/THREAT_MODEL.md) for the complete boundary.
-
-## Workspace layout
+Omit `--skill` to include global rules, MCP servers, and extension instructions. Omit `--target` to evaluate all three clients. Repeat either option to select several names. Keep a permanent selection in `workspace.toml`.
 
 ```toml
-schema_version = 1
-
-[skills]
-directory = "skills"
-default_targets = ["codex", "claude", "dsh"]
-
-[instructions]
-common = "instructions/global.md"
-
-[mcp]
-registry = "mcp/servers.toml"
-
-[protect]
-paths = []
+[skills.routes.check-draft]
+targets = ["codex", "claude"]
+paused = false
 ```
 
-Target, platform, host, and local overlays are merged in that order. Lists replace; dictionaries deep-merge; `plan` shows the origin of each value. A runnable example is available in [examples/starter-workspace](examples/starter-workspace).
+Add `requires = ["citation-tools"]` only if the workspace contains that Skill. Set `paused = true` to withdraw managed copies while retaining the source. A dependent Skill must release it first. To pin an exact revision, run `skillferry digest check-draft` and record both `version` and `sha256` in the route. The [portability contract](https://github.com/GreenLv/skillferry/blob/main/docs/PORTABILITY_CONTRACT.md) covers precedence, dependency checks, pins, and conflict decisions.
 
-## Documentation and development
+## Start from existing settings
 
-- [Documentation index](docs/README.md)
-- [Portability contract](docs/PORTABILITY_CONTRACT.md)
-- [Agent matrix](docs/AGENT_MATRIX.md)
-- [Threat model](docs/THREAT_MODEL.md)
-- [Distribution](docs/distribution.md)
-- [Release `0.1.0` acceptance](docs/acceptance/release-0.1.0.md)
-- [Changelog](CHANGELOG.md)
-
-```shell
-python -m pip install -e '.[dev]'
-pytest
-ruff check .
-python scripts/audit_public_tree.py .
+```sh
+skillferry import --from codex --output draft-workspace
+skillferry plan --workspace draft-workspace
+skillferry export shareable-copy --workspace draft-workspace
 ```
 
-## License
+Use `--from claude` for Claude Code. Check the import report for skipped files, dependencies, environment settings, and instructions that should stay specific to one client. Export inspects the files it copies and excludes private overlays and referenced secret files. Review the resulting text and filenames before sharing. Scanners cannot recognize every private fact.
 
-Apache-2.0. See [LICENSE](LICENSE).
+## Review changes and recover
+
+- `plan` shows destinations, proposed actions, portability grades and conflicts without writing. Review the actual Skill code and MCP commands before trusting a workspace.
+- `apply` rechecks the inputs and stops on conflicts. It keeps a private ownership record and recoverable backups. A failed write triggers rollback. If a file changed again, inspect the reported path and backup before continuing.
+- `doctor` returns `0` for no known changes, `1` for an error, `2` for pending changes, and `3` for conflicts. `doctor --strict` also returns `1` for pending secret verification unless there is a known conflict.
+- Use `secret:env/NAME` or `secret:file/PATH` in an MCP environment. Only `apply` resolves the values. The client configuration and raw backups can contain them. Keep both private.
+- `plan`, `apply --yes`, `doctor`, and `status` support `--json`. Treat reports as private because they describe the workspace and its destinations.
+
+## Supported files
+
+| Asset | Codex | Claude Code | DSH |
+| --- | --- | --- | --- |
+| Skills | `native` | `native` | `native` |
+| Global rules with markers | `native` | `translated` | `native` |
+| MCP over stdio | `native` or `translated` with secrets | `translated` | `translated` |
+| HTTP/SSE servers and extensions | `manual` | `manual` | `manual` |
+
+A grade describes the format and any conversion or limitation. The [adapter matrix](https://github.com/GreenLv/skillferry/blob/main/docs/AGENT_MATRIX.md) lists exact paths and the evidence behind each grade. Accounts, sessions, memories, caches, and plugin installation stay outside the sync.
+
+## Further reading
+
+[Documentation](https://github.com/GreenLv/skillferry/tree/main/docs) · [Threat model](https://github.com/GreenLv/skillferry/blob/main/docs/THREAT_MODEL.md) · [Distribution](https://github.com/GreenLv/skillferry/blob/main/docs/distribution.md) · [Contributing](https://github.com/GreenLv/skillferry/blob/main/CONTRIBUTING.md) · [Apache 2.0 license](https://github.com/GreenLv/skillferry/blob/main/LICENSE)

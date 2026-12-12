@@ -3,7 +3,7 @@
 The workspace schema only admits ``secret:env/NAME`` or ``secret:file/PATH``
 as environment values for MCP servers (see workspace.py). This module parses,
 validates, and — only at apply time on the local machine — resolves those
-references. Reports, logs, JSON output, and ``export --shareable`` only ever
+references. Reports, logs, JSON output, and ``export`` only ever
 see the reference, never the resolved value.
 """
 
@@ -35,13 +35,9 @@ SECRET_PATTERNS: dict[str, re.Pattern[str]] = {
     "GitHub personal token": re.compile(r"\bgh[oprsu]_[A-Za-z0-9]{20,}\b"),
     "GitHub fine-grained token": re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     "bearer token": re.compile(r"\bBearer\s+[A-Za-z0-9._~-]{16,}\b", re.I),
-    "private key material": re.compile(
-        r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
-    ),
+    "private key material": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     "AWS access key": re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-    "long base64-ish blob": re.compile(
-        r"\b[A-Za-z0-9+/]{40,}={0,2}\b"
-    ),
+    "long base64-ish blob": re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),
 }
 
 
@@ -61,21 +57,22 @@ def validate_secret_ref(value: str, *, workspace_root: Path, label: str) -> tupl
     parsed = parse_secret_ref(value)
     if parsed is None:
         raise WorkspaceError(
-            f"{label}: env values must be 'secret:env/NAME' or "
-            f"'secret:file/PATH' references; got {value!r}"
+            f"{label}: env values must be 'secret:env/NAME' or 'secret:file/PATH' references"
         )
     kind, spec = parsed
     if not spec:
         raise WorkspaceError(f"{label}: empty secret reference")
     if kind == "env":
         if not ENV_NAME_RE.fullmatch(spec):
-            raise WorkspaceError(f"{label}: invalid environment variable name {spec!r}")
+            raise WorkspaceError(f"{label}: invalid environment variable name")
     else:
         pure = PurePosixPath(spec)
+        if "\\" in spec or ":" in spec or any(ord(char) < 32 for char in spec):
+            raise WorkspaceError(f"{label}: invalid file reference")
         if pure.is_absolute():
             return kind, spec
         if ".." in pure.parts or not pure.parts:
-            raise WorkspaceError(f"{label}: file reference may not traverse parents: {spec!r}")
+            raise WorkspaceError(f"{label}: file reference may not traverse parents")
         relative = workspace_root.joinpath(*pure.parts)
         _refuse_symlink_traversal(workspace_root, relative, label)
     return kind, spec
@@ -86,9 +83,30 @@ def _refuse_symlink_traversal(root: Path, path: Path, label: str) -> None:
     for part in path.relative_to(root).parts:
         current = current / part
         if is_linklike(current):
-            raise WorkspaceError(
-                f"{label}: reference traverses a symlink or junction: {path}"
-            )
+            raise WorkspaceError(f"{label}: reference traverses a symlink or junction")
+
+
+def check_reference(value: str, *, workspace_root: Path, label: str) -> None:
+    """Check availability without reading the value."""
+    kind, spec = validate_secret_ref(value, workspace_root=workspace_root, label=label)
+    if kind == "env":
+        if spec not in os.environ:
+            raise WorkspaceError(f"{label}: environment variable is not set")
+    else:
+        path = workspace_root / spec
+        if is_linklike(path) or not path.is_file() or not os.access(path, os.R_OK):
+            raise WorkspaceError(f"{label}: secret file is missing or unsafe")
+
+
+def check_command(command: str, args, label: str) -> None:
+    """Only the env map supports secrets. Never copy credential-shaped arguments."""
+    for item in (command, *args):
+        if looks_like_secret(item) or re.search(
+            r"(?i)(?:^|\s)--?(?:password|token|api[-_]key|secret|authorization)(?:$|[=\s])"
+            r"|://[^/\s]+:[^/\s]+@|[?&](?:token|key|password|secret|api_key)=",
+            item,
+        ):
+            raise WorkspaceError(f"{label}: move credentials out of the command and arguments")
 
 
 def resolve_secret(
@@ -112,17 +130,15 @@ def resolve_secret(
     env = os.environ if environ is None else environ
     if kind == "env":
         if spec not in env:
-            raise WorkspaceError(
-                f"{label}: environment variable {spec} is not set on this machine"
-            )
+            raise WorkspaceError(f"{label}: environment variable is not set")
         return env[spec]
     path = Path(spec) if PurePosixPath(spec).is_absolute() else workspace_root / spec
     if is_linklike(path) or not path.is_file():
-        raise WorkspaceError(f"{label}: secret file is missing or unsafe: {path}")
+        raise WorkspaceError(f"{label}: secret file is missing or unsafe")
     try:
         return path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError) as exc:
-        raise WorkspaceError(f"{label}: cannot read secret file {path}: {exc}") from exc
+        raise WorkspaceError(f"{label}: cannot read secret file") from exc
 
 
 def looks_like_secret(value: str) -> bool:
@@ -133,17 +149,25 @@ def looks_like_secret(value: str) -> bool:
     return any(pattern.search(value) for pattern in SECRET_PATTERNS.values())
 
 
+# A checksum is safe to classify only in a recognized, explicit digest field.
+_DIGEST = re.compile(
+    r"""(?ix)(?<![\w.-])["']?(?:sha256|sha-256|commit|git_sha|revision)["']?\s*[:=]\s*"""
+    r"""["']?(?:[a-f0-9]{64}|[a-f0-9]{40})["']?(?=\s*(?:,|}|$))"""
+)
+
+
 def scan_text(text: str, *, label: str) -> list[str]:
     """Return human-readable findings for likely secrets in ``text``."""
     findings: list[str] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
         for name, pattern in SECRET_PATTERNS.items():
-            if pattern.search(line):
+            subject = _DIGEST.sub("", line) if name == "long base64-ish blob" else line
+            if pattern.search(subject):
                 findings.append(f"{label}:{line_no}: {name}")
     for part in SENSITIVE_KEY_PARTS:
         # Catch ``key = <non-reference value>`` style assignments.
         for match in re.finditer(
-            rf"^\s*[\w.-]*{part}[\w.-]*\s*[=:]\s*(\S.*)$",
+            rf"""(?:^|[{{,])\s*["']?[\w.-]*{part}[\w.-]*["']?\s*[=:]\s*(\S.*)$""",
             text,
             re.I | re.M,
         ):
