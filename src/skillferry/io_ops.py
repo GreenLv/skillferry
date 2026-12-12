@@ -243,18 +243,52 @@ def _private_backup(directory: Path) -> None:
     sid = re.search(rb'"(S-1-[0-9-]+)"', identity.stdout)
     if identity.returncode or sid is None:
         raise ApplyError("cannot establish the Windows account for private backups")
-    result = subprocess.run(
-        [
-            str(tools / "icacls.exe"),
-            str(directory),
-            "/inheritance:r",
-            "/grant:r",
-            f"*{sid.group(1).decode('ascii')}:(OI)(CI)F",
-        ],
-        capture_output=True,
+    _set_backup_acl(directory, sid.group(1).decode("ascii"))
+
+
+def _set_backup_acl(directory: Path, sid: str) -> None:
+    """Replace both inherited and explicit grants on a new, empty backup directory."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    # Python's Windows mkdir(0700) can add an explicit Administrators rule.
+    # A protected DACL with one inheritable rule also covers all nested backups.
+    advapi = ct.WinDLL("advapi32", use_last_error=True)
+    convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = (wt.LPCWSTR, wt.DWORD, ct.POINTER(ct.c_void_p), wt.LPDWORD)
+    convert.restype = wt.BOOL
+    get_acl = advapi.GetSecurityDescriptorDacl
+    get_acl.argtypes = (ct.c_void_p, wt.LPBOOL, ct.POINTER(ct.c_void_p), wt.LPBOOL)
+    get_acl.restype = wt.BOOL
+    set_acl = advapi.SetNamedSecurityInfoW
+    set_acl.argtypes = (
+        wt.LPWSTR,
+        ct.c_int,
+        wt.DWORD,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
+        ct.c_void_p,
     )
-    if result.returncode:
-        raise ApplyError("cannot secure the Windows backup directory")
+    set_acl.restype = wt.DWORD
+    free = ct.WinDLL("kernel32").LocalFree
+    free.argtypes = (ct.c_void_p,)
+    free.restype = ct.c_void_p
+
+    descriptor, acl = ct.c_void_p(), ct.c_void_p()
+    present, defaulted = wt.BOOL(), wt.BOOL()
+    if not convert(f"D:P(A;OICI;FA;;;{sid})", 1, ct.byref(descriptor), None):
+        raise ApplyError("cannot create private backup permissions")
+    try:
+        result = get_acl(descriptor, ct.byref(present), ct.byref(acl), ct.byref(defaulted))
+        if not result or not present.value or not acl.value:
+            raise ApplyError("invalid Windows backup permissions")
+        # SE_FILE_OBJECT, PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+        status = set_acl(str(directory), 1, 0x80000004, None, None, acl, None)
+        if status:
+            raise ApplyError(f"cannot secure the Windows backup directory (error {status})")
+    finally:
+        free(descriptor)
 
 
 def _commit(plan: SyncPlan) -> Path:

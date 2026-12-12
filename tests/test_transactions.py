@@ -236,3 +236,17 @@ def test_edit_while_reading_restore_data_is_preserved(tmp_path, fake_home, state
     with pytest.raises(ApplyError, match="rollback incomplete.*AGENTS.md"):
         apply_workspace(ws, fake_home, targets=("codex",))
     assert dest.read_bytes().endswith(b"late edit")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows backup access controls")
+def test_windows_backup_grants_current_user_only(tmp_path, fake_home, state_dir, monkeypatch):
+    from conftest import REPO_ROOT
+
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+    from accept_distribution import check_backup
+
+    ws = make_workspace(tmp_path)
+    apply_workspace(ws, fake_home)
+    (ws / "instructions/global.md").write_text("updated")
+    backup = apply_workspace(ws, fake_home)
+    check_backup(backup)

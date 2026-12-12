@@ -34,14 +34,18 @@ def check_backup(directory: Path) -> None:
     script = """
     $ErrorActionPreference = 'Stop'
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-    $items = Get-ChildItem -LiteralPath $env:CHECK_BACKUP -Recurse -File
-    if (!$items) {exit 1}
-    foreach ($file in $items) {
+    $root = Get-Item -LiteralPath $env:CHECK_BACKUP
+    if (!(Get-Acl -LiteralPath $root.FullName).AreAccessRulesProtected) {exit 4}
+    $items = @(Get-ChildItem -LiteralPath $env:CHECK_BACKUP -Force -Recurse)
+    if (!$items.Count) {exit 1}
+    foreach ($file in (@($root) + $items)) {
         $acl = Get-Acl -LiteralPath $file.FullName
         $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
         if (!$rules.Count) {exit 2}
         foreach ($rule in $rules) {
-            if ($rule.IdentityReference -ne $sid -or $rule.AccessControlType -ne 'Allow') {exit 3}
+            if ($rule.IdentityReference.Value -cne $sid.Value) {exit 3}
+            if ($rule.AccessControlType -ne 'Allow') {exit 5}
+            if (!([int]$rule.FileSystemRights -band 1)) {exit 6}
         }
     }
     """
