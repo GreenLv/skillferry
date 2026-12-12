@@ -34,8 +34,10 @@ leakage).
 
 ## Adding an adapter
 
+Add the client metadata in `src/skillferry/targets.py`. Keep new clients opt-in. Verify that default commands leave their directories untouched. Run `scripts/accept_distribution.py` against both packages with isolated homes.
+
 Implement the [Adapter interface](src/skillferry/adapters/base.py), register it in `adapters/registry.py`, and extend the [shared contract tests](tests/test_adapter_contracts.py). Specify expected paths independently and exercise adoption, preservation, repeat application, protection, removal conflicts and rollback. Record grades and actual client loading separately.
 
 ## Releasing a version
 
-Follow the [release checklist](skills/release-checklist/SKILL.md). Set the version in `src/skillferry/__init__.py` and update both languages and release notes. Check a successful main-branch CI run, both package digests and the platform install results. Create the annotated `vX.Y.Z` tag at that commit. Dispatch `release.yml` on the tag with the registry, run ID, wheel SHA-256 and sdist SHA-256. The publishing job uploads only the verified files. Use `skillferry X.Y.Z` as the GitHub Release title. Verify the public bytes on both channels as described in the [acceptance guide](docs/acceptance/release-0.2.0.md).
+Follow the [release checklist](skills/release-checklist/SKILL.md). Set the version in `src/skillferry/__init__.py` and update both languages and release notes. Check a successful main-branch CI run, both package digests and the platform install results. Create the annotated `vX.Y.Z` tag at that commit. Dispatch `release.yml` on the tag with the registry, run ID, wheel SHA-256 and sdist SHA-256. The publishing job uploads only the verified files. Use `skillferry X.Y.Z` as the GitHub Release title. Verify the public bytes on both channels as described in the [acceptance guide](docs/acceptance/release-0.3.0.md).

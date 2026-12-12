@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..models import GradeReport
 from ..paths import claude_directory, is_linklike
+from ..targets import DEFAULT_TARGETS
 from ..workspace import Extension, ServerSpec, Skill
 
 if TYPE_CHECKING:
@@ -31,6 +32,11 @@ class TargetEnv:
     claude_home: Path
     dsh_home: Path
     dsh_profile: str
+    antigravity_home: Path
+    zcode_home: Path
+
+    def directory(self, name: str) -> Path:
+        return getattr(self, f"{name}_home")
 
 
 def _pick(override: str | None, env_name: str, default: Path, label: str) -> Path:
@@ -45,6 +51,25 @@ def _pick(override: str | None, env_name: str, default: Path, label: str) -> Pat
     return candidate.resolve()
 
 
+def _config_root(base: Path, override: str | None, relative: str, active: bool) -> Path:
+    # Do not inspect an unselected client's directories, even if they contain links.
+    if not active:
+        return base / relative
+    path = Path(override).expanduser().absolute() if override else base / relative
+    if ".." in path.parts:
+        raise ValueError("parent traversal in client directory")
+    # Check the outer container before resolving a nested root such as .gemini/config.
+    current = base if path.is_relative_to(base) else Path(path.anchor)
+    parts = path.relative_to(current).parts
+    if not parts:
+        raise ValueError("select a dedicated client directory")
+    for part in parts:
+        current = current / part
+        if is_linklike(current) or (current.exists() and not current.is_dir()):
+            raise ValueError("client directory must not traverse a link, junction or file")
+    return current
+
+
 def resolve_target_env(
     *,
     platform: str,
@@ -53,6 +78,9 @@ def resolve_target_env(
     claude_home: str | None = None,
     dsh_home: str | None = None,
     dsh_profile: str | None = None,
+    antigravity_home: str | None = None,
+    zcode_home: str | None = None,
+    targets: tuple[str, ...] = DEFAULT_TARGETS,
 ) -> TargetEnv:
     base = Path(home).expanduser().resolve() if home else Path.home()
     if home:
@@ -60,9 +88,13 @@ def resolve_target_env(
         codex_home = codex_home or str(base / ".codex")
         claude_home = claude_home or str(base / ".claude")
         dsh_home = dsh_home or str(base / ".dsh")
-    codex = _pick(codex_home, "CODEX_HOME", base / ".codex", "codex home")
-    claude = claude_directory(claude_home, base)
-    dsh = _pick(dsh_home, "DSH_HOME", base / ".dsh", "dsh home")
+    codex, claude, dsh = base / ".codex", base / ".claude", base / ".dsh"
+    if "codex" in targets or "dsh" in targets:
+        codex = _pick(codex_home, "CODEX_HOME", codex, "codex home")
+    if "claude" in targets:
+        claude = claude_directory(claude_home, base)
+    if "dsh" in targets:
+        dsh = _pick(dsh_home, "DSH_HOME", dsh, "dsh home")
     profile = dsh_profile or (os.environ.get("DSH_PROFILE") if not home else None) or "web"
     return TargetEnv(
         platform=platform,
@@ -71,6 +103,10 @@ def resolve_target_env(
         claude_home=claude,
         dsh_home=dsh,
         dsh_profile=profile,
+        antigravity_home=_config_root(
+            base, antigravity_home, ".gemini/config", "antigravity" in targets
+        ),
+        zcode_home=_config_root(base, zcode_home, ".zcode", "zcode" in targets),
     )
 
 
@@ -79,6 +115,7 @@ class Adapter(ABC):
     label: str
     protected_names: tuple[str, ...] = ()
     protected_mcp_servers: tuple[str, ...] = ()
+    inline_includes = False
 
     @abstractmethod
     def skill_dir(self, env: TargetEnv) -> Path | None: ...

@@ -39,6 +39,7 @@
 
 **能写（证据锚点）：**
 
+- 新版 Antigravity 和 ZCode 也能发现共享 Skill。版本条件、同名处理和客户端检查方式见[适配器能力矩阵](AGENT_MATRIX.md)。
 - Codex 与 DSH 都原生发现 `~/.agents/skills/` —— 作者的 macOS 与 Windows
   验收记录均有演练（[macOS](../acceptance/macos-native.md)、
   [Windows](../acceptance/windows-native.md)）。

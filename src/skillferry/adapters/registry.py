@@ -6,11 +6,17 @@ from .base import Adapter
 from .claude import ClaudeAdapter
 from .codex import CodexAdapter
 from .dsh import DshAdapter
+from .json_config import AntigravityAdapter, ZCodeAdapter
 
 ADAPTERS: dict[str, Adapter] = {
-    "codex": CodexAdapter(),
-    "claude": ClaudeAdapter(),
-    "dsh": DshAdapter(),
+    adapter.name: adapter
+    for adapter in (
+        CodexAdapter(),
+        ClaudeAdapter(),
+        DshAdapter(),
+        AntigravityAdapter(),
+        ZCodeAdapter(),
+    )
 }
 
 

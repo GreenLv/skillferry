@@ -1,8 +1,14 @@
 # Protecting workspace and client data
 
-[简体中文](zh-CN/THREAT_MODEL.md) · [Security policy](../SECURITY.md) · [Recovery](UPGRADE.md)
+[简体中文](zh-CN/THREAT_MODEL.md) · [Security policy](../SECURITY.md) · [Recovery](UPGRADE_0.3.0.md)
 
 Treat an unfamiliar workspace like code. Read its instructions, Skill scripts, MCP commands and arguments before using it. A digest confirms the bytes you selected. It cannot tell you whether those bytes are safe.
+
+## Control who can read a Skill
+
+Target selection limits what skillferry manages. Codex, DSH, recent Antigravity releases and ZCode may all read `~/.agents/skills/`. A private copy can coexist with a shared one. Before distributing sensitive material, review every client's discovery settings, including project folders and other copies. A pause removes only managed files or entries for selected clients.
+
+With `antigravity_mode = "reference"`, a local manifest points at the full source folder. The preview and apply check for links, excluded files and changes. Future additions, including ignored files, can be visible before the next check. Use only trusted folders. Keep the manifest private and use a copy for pinned or isolated content. Export omits runtime directories such as `.agents`, `.gemini`, `.antigravity` and `.zcode`. Check the exported files manually.
 
 ## What stays private
 

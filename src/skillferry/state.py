@@ -111,7 +111,7 @@ def read_ledger(path: Path) -> dict[str, Any]:
 def _check_records(kind: str, records: dict) -> None:
     if not isinstance(records, dict):
         raise StateError("invalid ledger records")
-    if kind in ("skills", "mcp", "extensions") and any(
+    if kind in ("skills", "mcp", "extensions", "references") and any(
         not isinstance(record, dict) for record in records.values()
     ):
         raise StateError("invalid ledger entry")
@@ -181,6 +181,31 @@ def snapshot(path: Path) -> tuple | None:
     if not path.is_file():
         raise StateError(f"expected regular file: {path.name}")
     return file_hash(path), stat.S_IMODE(path.stat().st_mode)
+
+
+def tree_entries(root: Path) -> tuple[str, ...]:
+    """Compare membership including excluded files without dereferencing entries."""
+    if is_linklike(root):
+        raise StateError("unsafe Skill root")
+    if not root.exists():
+        return ()
+    if not root.is_dir():
+        raise StateError("expected a Skill directory")
+    entries = []
+    pending = [root]
+    while pending:
+        for child in pending.pop().iterdir():
+            if is_linklike(child):
+                raise StateError("unsafe link or junction in Skill")
+            name = child.relative_to(root).as_posix()
+            if child.is_dir():
+                entries.append(name + "/")
+                pending.append(child)
+            elif child.is_file() and child.stat().st_nlink == 1:
+                entries.append(name)
+            else:
+                raise StateError("linked or non-regular Skill entry")
+    return tuple(sorted(entries))
 
 
 def bound_records(entry: dict, locations: dict[str, Path]) -> tuple[dict, set[str]]:

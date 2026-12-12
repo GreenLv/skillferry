@@ -28,6 +28,10 @@ Thumbs.db
 .distribution/
 
 # Agent runtime artifacts that could leak from a workspace
+.agents/
+.gemini/
+.antigravity/
+.zcode/
 auth.json
 history.jsonl
 *.sqlite

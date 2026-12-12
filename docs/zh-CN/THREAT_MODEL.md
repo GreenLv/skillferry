@@ -1,8 +1,14 @@
 # 保护工作区与客户端数据
 
-[English](../THREAT_MODEL.md) · [安全策略](../../SECURITY.zh-CN.md) · [恢复指南](UPGRADE.md)
+[English](../THREAT_MODEL.md) · [安全策略](../../SECURITY.zh-CN.md) · [恢复指南](UPGRADE_0.3.0.md)
 
 使用陌生工作区前，请像审查代码一样检查指令、Skill 脚本、MCP 命令与参数。摘要只能确认文件是否与选定的版本一致，无法判断代码本身是否安全。
+
+## 控制哪些客户端能读到 Skill
+
+目标选项限制 skillferry 管理的范围。Codex、DSH、新版 Antigravity 和 ZCode 都可能读取 `~/.agents/skills/`。安装专属副本后，共享版本仍可能存在。分发敏感内容前，请逐个检查客户端的发现设置、项目目录和其他副本。暂停只会撤下所选目标下的受管文件或条目。
+
+启用 `antigravity_mode = "reference"` 后，客户端的清单会指向整个源目录。预览和应用时会检查链接、应排除的文件及目录变化。之后新加的文件即使被忽略，也可能在下次检查前被客户端读到。请仅引用可信目录，妥善保管清单。需要锁定版本或隔离内容时请使用副本。导出会略过 `.agents`、`.gemini`、`.antigravity` 和 `.zcode` 等运行目录，仍需人工复查导出的文件。
 
 ## 哪些数据应保密
 

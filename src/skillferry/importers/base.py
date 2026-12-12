@@ -16,6 +16,7 @@ import tomlkit
 
 from ..paths import is_linklike
 from ..secrets import ENV_NAME_RE, check_command, looks_like_secret
+from ..targets import SUPPORTED_TARGETS
 from ..transfer import ignored, inspect_tree
 from ..workspace import SERVER_NAME_RE, WorkspaceError, skill_metadata
 
@@ -241,7 +242,7 @@ def workspace_manifest_text() -> str:
 
 [skills]
 directory = "skills"
-default_targets = ["codex", "claude", "dsh"]
+# Set default_targets here only to restrict which clients may use these Skills.
 
 [instructions]
 common = "instructions/global.md"
@@ -289,7 +290,7 @@ def empty_manifests(output: Path) -> None:
         (output / "overlays" / "platform" / f"{platform}.toml").write_text(
             f"# Platform-specific overrides for {platform}.\n", encoding="utf-8"
         )
-    for target in ("codex", "claude", "dsh"):
+    for target in SUPPORTED_TARGETS:
         (output / "overlays" / "target" / f"{target}.toml").write_text(
             f"# Target-specific overrides for {target}.\n", encoding="utf-8"
         )

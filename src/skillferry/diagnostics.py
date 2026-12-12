@@ -3,12 +3,39 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
-from .models import SUPPORTED_TARGETS
+from .targets import SUPPORTED_TARGETS, TARGETS
 from .workspace import SKILL_NAME_RE, WorkspaceError
+
+
+def desktop_status(target: str) -> str:
+    """A positive hint from a conventional installation. Never start a client."""
+    app = TARGETS[target].desktop
+    if not app:
+        return "unknown"
+    if sys.platform == "darwin":
+        locations = [
+            root / f"{app}.app" / "Contents" / "Info.plist"
+            for root in (Path("/Applications"), Path.home() / "Applications")
+        ]
+    elif sys.platform == "win32":
+        roots = [Path(os.environ[k]) for k in ("ProgramFiles", "LOCALAPPDATA") if os.getenv(k)]
+        locations = [
+            base / app / f"{app}.exe" for root in roots for base in (root, root / "Programs")
+        ]
+    elif sys.platform.startswith("linux"):
+        locations = [
+            root / f"{app.lower()}.desktop"
+            for root in (Path("/usr/share/applications"), Path.home() / ".local/share/applications")
+        ]
+    else:
+        return "unknown"
+    return "detected" if any(p.is_file() for p in locations) else "unknown"
 
 
 def diagnose(plan, evidence: Path | None = None) -> dict:
@@ -40,7 +67,7 @@ def diagnose(plan, evidence: Path | None = None) -> dict:
     for target in plan.targets:
         target_conflict = any(c.target == target for c in plan.conflicts)
         target_drift = any(c.target == target and c.action != "adopt" for c in plan.changes)
-        binary = shutil.which(target)
+        binary = shutil.which(TARGETS[target].command)
         loads = {}
         for name, route in plan.routes[target].items():
             if "sha256" not in route:
@@ -67,6 +94,8 @@ def diagnose(plan, evidence: Path | None = None) -> dict:
                 for name, command in sorted(plan.commands.get(target, {}).items())
             },
             "client_available": bool(binary),
+            "cli_command": TARGETS[target].command,
+            "desktop": desktop_status(target),
             "client_loading": loads,
         }
     return result

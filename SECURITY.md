@@ -7,6 +7,10 @@
 Only the latest release receives security fixes. skillferry is currently in
 alpha (0.x); treat it accordingly.
 
+## Shared folders and live references
+
+Several clients can discover the same Skill. A live Antigravity reference can expose later additions to its source directory. Read the [threat model](docs/THREAT_MODEL.md) before choosing destinations. Keep generated manifests, reports and backups private.
+
 ## Reporting a vulnerability
 
 Do not open a public issue for a suspected vulnerability. Report it to the

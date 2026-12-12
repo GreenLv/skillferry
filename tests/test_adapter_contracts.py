@@ -14,6 +14,12 @@ from skillferry.state import ledger_file, workspace_id
 from skillferry.workspace import validate_workspace
 
 TARGETS = {
+    "antigravity": (
+        ".gemini/config/skills",
+        ".gemini/config/AGENTS.md",
+        ".gemini/config/mcp_config.json",
+    ),
+    "zcode": (".zcode/skills", ".zcode/AGENTS.md", ".zcode/cli/config.json"),
     "codex": (".agents/skills", ".codex/AGENTS.md", ".codex/config.toml"),
     "claude": (".claude/skills", ".claude/CLAUDE.md", ".claude.json"),
     "dsh": (".agents/skills", ".dsh/AGENTS.md", ".dsh/profiles/web/cordis.patch.yml"),
@@ -43,6 +49,8 @@ def test_paths_grades_protected_entries_and_rollback(adapter, fake_home, monkeyp
     config.parent.mkdir(parents=True, exist_ok=True)
     preserved = {
         "codex": b"# leave this comment\n[other]\nkey = 9\n",
+        "antigravity": b'{"other": {"key": 9}}\n',
+        "zcode": b'{"other": {"key": 9}}\n',
         "claude": b'{"other": {"key": 9}}\n',
         "dsh": b"# preserve this line\r\n",
     }[target]
@@ -58,7 +66,7 @@ def test_paths_grades_protected_entries_and_rollback(adapter, fake_home, monkeyp
     apply_plan(plan)
     skill = skills / "release-checklist/SKILL.md"
     assert skill.is_file() and rules.read_bytes().startswith(b"\xef\xbb\xbfmy instructions\r\n")
-    if target == "claude":
+    if target in {"claude", "antigravity", "zcode"}:
         assert json.loads(config.read_bytes())["other"] == {"key": 9}
     else:
         assert config.read_bytes().startswith(preserved)

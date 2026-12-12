@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
+from .targets import TARGETS
 from .workspace import Skill, SkillRoute, Workspace, WorkspaceError
 
 
@@ -65,13 +66,17 @@ def select(ws: Workspace, skills: dict[str, Skill], requested: tuple[str, ...] =
         routes[name] = {
             "targets": list(targets),
             "source": origin,
-            "directory": "shared" if ws.target in ("codex", "dsh") else "target-specific",
+            "directory": "shared" if TARGETS[ws.target].shared_skills else "target-specific",
             "requires": list(deps),
             "paused": route.paused,
             "version": skill.version,
             "pinned": bool(route.sha256),
         }
         if ws.target in targets and not route.paused:
+            if ws.target == "antigravity" and ws.skills.antigravity_mode == "reference":
+                if route.sha256:
+                    raise WorkspaceError(f"pinned Skill requires copy mode: {name}")
+                routes[name]["directory"] = "reference"
             digest = skill_digest(skill)
             if route.sha256 and (skill.version != route.version or digest != route.sha256):
                 raise WorkspaceError(f"version or digest mismatch: {chain}")

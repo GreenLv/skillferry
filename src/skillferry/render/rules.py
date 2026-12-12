@@ -346,4 +346,6 @@ def plan_rules(ctx: RenderContext) -> None:
     if strategy == "copy":
         _copy_merge(ctx, sources)
     else:
-        _marker_merge(ctx, sources, include=strategy == "include")
+        _marker_merge(
+            ctx, sources, include=strategy == "include" and not ctx.adapter.inline_includes
+        )

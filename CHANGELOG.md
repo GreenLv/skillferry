@@ -2,6 +2,22 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.0 - 2026-12-12
+
+Add support for Antigravity (App and CLI) and the built-in ZCode Agent. Existing commands still default to Codex, Claude Code and DeepSeek Harness. [Upgrade and restore](docs/UPGRADE_0.3.0.md) explains how to try an additional client without changing the default.
+
+### Select clients and share Skills
+
+- Repeat `--target` or set `sync_targets` in the base manifest. Keep per-Skill filters and dependency checks separate. New workspaces allow all five clients as eligible targets. Existing filters stay in effect.
+- Reuse matching user-level Skills without copying them or acquiring ownership. Prefer an existing private installation. Report differing shared files and possible shadowing. Provide explicit copy mode and optional live Antigravity references.
+- Check a referenced folder for excluded files and changes before writing. Back up and restore manifest entries and private files together. Reject overlapping roots, unsafe links and ambiguous ownership. Omit client runtime folders from exports.
+
+### Rules, servers and diagnostics
+
+- Merge marked instructions in both new clients. Inline imported text when a client cannot interpret the reference reliably.
+- Merge stdio servers by name without changing unrelated settings or disabled states. Block changes that would switch ZCode's fallback server list. Reject duplicate JSON keys and incompatible transports.
+- Report client commands, desktop detection, file checks and observed loading separately. Add five-client package exercises and keep default-scope and upgrade tests.
+
 ## 0.2.0 - 2026-12-12
 
 Update one Skill and its dependencies at a time. Existing workspaces still use schema 1. Read the [upgrade and rollback guide](docs/UPGRADE.md) first, especially if you have older Claude settings.

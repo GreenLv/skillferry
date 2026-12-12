@@ -7,12 +7,12 @@ build-backend = "hatchling.build"
 [project]
 name = "skillferry"
 dynamic = ["version"]
-description = "Preview and sync selected skills, rules, and MCP templates across Codex, Claude Code, and DeepSeek Harness."
+description = "Preview and sync Skills, rules and MCP templates across Codex, Claude Code, DeepSeek Harness, Antigravity and ZCode."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 authors = [{ name = "skillferry contributors" }]
-keywords = ["codex", "claude", "skills", "mcp", "sync", "agents", "portable"]
+keywords = ["codex", "claude", "dsh", "antigravity", "zcode", "skills", "mcp", "sync", "agents"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",

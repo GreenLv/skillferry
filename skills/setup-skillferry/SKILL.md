@@ -1,14 +1,13 @@
 ---
 name: setup-skillferry
-description: Install, verify, and re-apply a portable skillferry workspace across Codex, Claude Code, and DeepSeek Harness on macOS, Windows, and Linux.
+description: Install, verify, and re-apply a portable skillferry workspace across Codex, Claude Code, DeepSeek Harness, Antigravity and ZCode Agent on macOS, Windows, and Linux.
 ---
 
 # setup-skillferry
 
-Set up and keep a portable agent workspace healthy with skillferry:
-one versioned, Git-friendly definition of skills, global rules, and MCP
-connection templates that renders into Codex, Claude Code, and DeepSeek
-Harness (DSH). Keep raw client settings and backups private.
+Use a portable definition of Skills, rules and MCP templates. Keep
+client settings and backups private. Check what a client actually loads
+separately from file installation.
 
 ## When to use
 
@@ -25,7 +24,8 @@ Harness (DSH). Keep raw client settings and backups private.
    private Git repository that holds your workspace definition.
 3. **Preview** with `skillferry plan --target codex` for a Codex-only setup.
    Repeat `--target` for additional clients and keep the same selection throughout.
-   Omit `--target` only when you intend all three. Use `--skill NAME` for one Skill
+   Without `--target`, inspect `sync_targets` in the base manifest. The fallback is
+   Codex, Claude Code and DSH. Use `--skill NAME` for one Skill
    and its dependencies. Read the portability
    grade for every asset — `native`, `translated`, `degraded`, `manual`,
    `unsupported` — and resolve every conflict before applying.
@@ -38,6 +38,17 @@ Harness (DSH). Keep raw client settings and backups private.
    conflict takes precedence. Check actual client discovery separately.
 6. **Review** the shareable export for personal material before committing
    any portable definitions. Repeat the same scoped preview on other machines.
+
+## Add Antigravity or ZCode Agent
+
+Run `skillferry plan --target antigravity --target zcode --skill NAME`.
+Replace `NAME` with a Skill folder name. Check existing target filters on
+the Skill and its dependencies. The default `auto` mode can reuse the same
+`~/.agents/skills/` folder without creating a second copy. Check the client
+list for conflicting private copies. Use `antigravity_mode = "copy"` under
+`[skills]` for versions before Antigravity App 2.36.0 or CLI 1.5.16.
+A live Antigravity reference exposes all future source changes. Use it
+only for trusted, unpinned Skills.
 
 ## Rules of thumb
 

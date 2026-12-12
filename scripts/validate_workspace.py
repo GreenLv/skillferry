@@ -21,9 +21,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--platform", choices=("auto", *SUPPORTED_PLATFORMS), default="auto")
-    parser.add_argument(
-        "--target", action="append", choices=SUPPORTED_TARGETS, default=list(SUPPORTED_TARGETS)
-    )
+    parser.add_argument("--target", action="append", choices=SUPPORTED_TARGETS)
     args = parser.parse_args()
     platform = (
         args.platform
@@ -32,7 +30,7 @@ def main() -> int:
     )
     try:
         lines = validate_workspace(
-            args.workspace, targets=tuple(args.target), platform=platform
+            args.workspace, targets=tuple(args.target or SUPPORTED_TARGETS), platform=platform
         )
     except (WorkspaceError, OSError) as exc:
         print(f"[FAIL] {exc}", file=sys.stderr)

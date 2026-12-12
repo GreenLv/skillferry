@@ -1,0 +1,3 @@
+# Select Antigravity explicitly. With a matching shared Skill, auto adds no copy.
+# [skills]
+# antigravity_mode = "auto"

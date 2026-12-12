@@ -1,0 +1,3 @@
+# Select ZCode explicitly. Use copy for a separate installation.
+# [skills]
+# zcode_mode = "auto"

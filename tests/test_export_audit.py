@@ -125,6 +125,21 @@ def test_audit_public_tree_fails_on_token(tmp_path):
     assert "leak.md" in result.stderr
 
 
+def test_audit_rejects_nested_client_folders(tmp_path):
+    for directory in (".agents", ".gemini", ".antigravity", ".zcode"):
+        folder = tmp_path / "examples" / directory
+        folder.mkdir(parents=True)
+        (folder / "settings.json").write_text("{}", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/audit_public_tree.py"), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr.count("forbidden runtime directory") == 4
+
+
 def test_audit_public_tree_fails_on_opaque_binary(tmp_path):
     copy = tmp_path / "repo"
     copy_public_inputs(copy)

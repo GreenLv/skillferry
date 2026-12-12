@@ -1,8 +1,12 @@
 # What a sync changes
 
-[简体中文](zh-CN/PORTABILITY_CONTRACT.md) · [Upgrade and restore](UPGRADE.md)
+[简体中文](zh-CN/PORTABILITY_CONTRACT.md) · [Upgrade and restore](UPGRADE_0.3.0.md)
 
 A workspace is a set of source files. A target is a client such as Codex. `plan` reads the workspace, selected target files and private ownership records. It reports proposed changes without writing. `apply` rebuilds the plan under a lock before updating those files.
+
+## Choose clients
+
+`--target` replaces any `sync_targets` list. The latter belongs at the top level in `workspace.toml` only. Both absent means `codex`, `claude` and `dsh`. An empty, repeated or unknown name in the manifest list is invalid. Skill filters cannot opt extra clients into a sync. If no filter applies, all five clients are eligible.
 
 ## Select a Skill
 
@@ -18,6 +22,12 @@ paused = false
 A route overrides the corresponding `targets` or `requires` in the Skill header. Without a target declaration `skills.default_targets` applies. A dependency must exist and be active on the same target. Missing, cyclic, paused or incompatible dependencies stop the plan with the failing chain. Shared dependencies are installed once before their users.
 
 To pause a Skill, set `paused = true`, preview and apply. This withdraws only removable managed copies. Active dependents block the pause. Remove the setting or set it to false to install the latest source. A partially selected owner cannot change a shared file required by another owner. Include all affected targets. Codex and DSH can discover the same files regardless of the selected target.
+
+## Use one shared copy
+
+Antigravity and ZCode use [automatic discovery](AGENT_MATRIX.md) by default. When reusing a shared Skill they compare file names, bytes and executable flags, including pending updates by Codex or DSH. A match does not grant ownership. The same preview works in either client order. A borrowed Skill can disappear when its last owner removes it. The next preview proposes a private installation if it remains selected. Pausing a borrowing client cannot remove shared files.
+
+An identical private copy can be adopted. An edited private copy requires a decision. To switch from a managed private copy to a matching shared copy, pause that Skill on the private target alone, review the proposed removal and apply. Resume it on that target in `auto` mode. To switch to or from `reference`, change the mode and preview the managed entries and files together. Modified, missing or ambiguous manifest entries stop the operation. Review other workspaces and client-specific discovery sources separately.
 
 ## Pin a revision
 

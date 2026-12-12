@@ -20,6 +20,7 @@ from tomlkit.items import Item
 
 from .models import SUPPORTED_PLATFORMS, SUPPORTED_TARGETS
 from .paths import is_linklike
+from .targets import DEFAULT_TARGETS
 
 SCHEMA_VERSION = 1
 RULE_STRATEGIES = ("marker", "copy", "include")
@@ -31,6 +32,7 @@ IGNORED_SKILL_NAMES = {".gitkeep", ".DS_Store", "Thumbs.db"}
 
 TOP_LEVEL_KEYS = (
     "schema_version",
+    "sync_targets",
     "skills",
     "instructions",
     "mcp",
@@ -120,6 +122,8 @@ class SkillsSection:
     directory: Path
     default_targets: tuple[str, ...]
     routes: dict[str, SkillRoute] = field(default_factory=dict)
+    antigravity_mode: str = "auto"
+    zcode_mode: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -266,7 +270,11 @@ def _parse_sections(
     extensions = _require_mapping(data.get("extensions", {}), "extensions")
     overlays = _require_mapping(data.get("overlays", {}), "overlays")
 
-    _only(skills, {"directory", "default_targets", "routes"}, "skills")
+    _only(
+        skills,
+        {"directory", "default_targets", "routes", "antigravity_mode", "zcode_mode"},
+        "skills",
+    )
     _only(instructions, {"common", "blocks", "strategy"}, "instructions")
     _only(mcp, {"registry"}, "mcp")
     _only(extensions, {"manifest"}, "extensions")
@@ -279,6 +287,13 @@ def _parse_sections(
     )
     if not default_targets:
         raise WorkspaceError("skills.default_targets may not be empty")
+
+    mode = skills.get("antigravity_mode", "auto")
+    if mode not in ("auto", "copy", "reference"):
+        raise WorkspaceError("skills.antigravity_mode must be auto, copy or reference")
+    zcode_mode = skills.get("zcode_mode", "auto")
+    if zcode_mode not in ("auto", "copy"):
+        raise WorkspaceError("skills.zcode_mode must be auto or copy")
 
     strategy = str(instructions.get("strategy", "marker"))
     if strategy not in RULE_STRATEGIES:
@@ -318,7 +333,7 @@ def _parse_sections(
     )
     return {
         "skills": SkillsSection(
-            skills_directory, default_targets, _routes(skills.get("routes", {}))
+            skills_directory, default_targets, _routes(skills.get("routes", {})), mode, zcode_mode
         ),
         "instructions": InstructionsSection(common, blocks, strategy),
         "mcp": McpSection(registry),
@@ -351,6 +366,22 @@ def _split_extension_overlay(value: Any, label: str) -> dict[str, dict[str, Any]
     return overrides
 
 
+def _sync_targets(base: dict) -> tuple[str, ...]:
+    if "sync_targets" not in base:
+        return DEFAULT_TARGETS
+    targets = _string_list(base["sync_targets"], "sync_targets", choices=SUPPORTED_TARGETS)
+    if not targets:
+        raise WorkspaceError("sync_targets may not be empty")
+    return targets
+
+
+def workspace_targets(root: Path) -> tuple[str, ...]:
+    """Only the base manifest can opt in to additional clients."""
+    if is_linklike(root):
+        raise WorkspaceError("workspace root may not be a symlink or junction")
+    return _sync_targets(_load_document(root / "workspace.toml", "workspace.toml"))
+
+
 def load_workspace(
     root: Path,
     *,
@@ -376,6 +407,7 @@ def load_workspace(
     base = _load_document(manifest, "workspace.toml")
     if type(base.get("schema_version")) is not int or base["schema_version"] != SCHEMA_VERSION:
         raise WorkspaceError("workspace.toml schema_version must be 1")
+    _sync_targets(base)
     unknown = sorted(set(base) - set(TOP_LEVEL_KEYS))
     if unknown:
         raise WorkspaceError(f"workspace.toml has unknown keys: {unknown}")

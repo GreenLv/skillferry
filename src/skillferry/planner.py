@@ -33,6 +33,7 @@ from .workspace import (
     load_mcp_registry,
     load_skills,
     load_workspace,
+    workspace_targets,
 )
 
 
@@ -85,6 +86,23 @@ def _conflict_protect(target: str, path: Path, reason: str):
     return Conflict("protect", target, str(path), str(path), reason, f"protect:{target}")
 
 
+def _check_client_roots(env: TargetEnv, selected: tuple[str, ...], workspace: Path) -> None:
+    """An override cannot turn a private install into a shared or cross-client write."""
+    for name in ("antigravity", "zcode"):
+        if name not in selected:
+            continue
+        root = env.directory(name)
+        reserved = [
+            workspace.resolve(),
+            state_root(),
+            env.home / ".agents",
+            *(env.directory(other) for other in SUPPORTED_TARGETS if other != name),
+        ]
+        for path in reserved:
+            if root.is_relative_to(path) or path.is_relative_to(root):
+                raise WorkspaceError(f"{name} needs a separate client directory")
+
+
 def build_plan(
     workspace_root: Path,
     *,
@@ -95,6 +113,8 @@ def build_plan(
     codex_home: str | None = None,
     claude_home: str | None = None,
     dsh_home: str | None = None,
+    antigravity_home: str | None = None,
+    zcode_home: str | None = None,
     dsh_profile: str | None = None,
     resolutions: dict[str, str] | None = None,
     allow_local: bool = True,
@@ -103,7 +123,7 @@ def build_plan(
 ) -> SyncPlan:
     workspace_root = workspace_root.expanduser().absolute()
     platform = detect_platform(requested_platform)
-    selected = tuple(dict.fromkeys(targets)) if targets else SUPPORTED_TARGETS
+    selected = tuple(dict.fromkeys(targets)) if targets else workspace_targets(workspace_root)
     unknown = sorted(set(selected) - set(SUPPORTED_TARGETS))
     if unknown:
         raise WorkspaceError(f"unsupported targets: {unknown}")
@@ -113,17 +133,18 @@ def build_plan(
         codex_home=codex_home,
         claude_home=claude_home,
         dsh_home=dsh_home,
+        antigravity_home=antigravity_home,
+        zcode_home=zcode_home,
+        targets=selected,
         dsh_profile=dsh_profile,
     )
+    _check_client_roots(env, selected, workspace_root)
     plan = SyncPlan(
         workspace_root=workspace_root,
         platform=platform,
         targets=selected,
-        homes={
-            "codex": env.codex_home,
-            "claude": env.claude_home,
-            "dsh": env.dsh_home,
-        },
+        homes={name: env.directory(name) for name in selected},
+        dsh_profile=env.dsh_profile,
     )
     plan.resolving = _resolving
     if not _resolving:
@@ -138,6 +159,8 @@ def build_plan(
                 codex_home=str(env.codex_home),
                 claude_home=str(env.claude_home),
                 dsh_home=str(env.dsh_home),
+                antigravity_home=str(env.antigravity_home),
+                zcode_home=str(env.zcode_home),
                 dsh_profile=env.dsh_profile,
                 resolutions=resolutions,
                 allow_local=allow_local,
@@ -183,6 +206,8 @@ def build_plan(
         }
         apply = TargetApply(target=target, roots=adapter.managed_roots(env))
         locations = {"skills": adapter.skill_dir(env)}
+        if target == "antigravity":
+            locations["references"] = env.antigravity_home / "skills.json"
         if not skill_names:
             locations.update(
                 rules=adapter.rules_file(env),
@@ -293,8 +318,8 @@ def build_plan(
                 _check_protect(plan, shared, env, other.ws.protect.paths)
     if any(name in ("codex", "dsh") and routes for name, routes in plan.routes.items()):
         plan.warnings.append(
-            "Codex and DSH discover the same shared Skill directory; "
-            "selection controls installation, not visibility."
+            "Codex and DSH share a Skill directory. Recent Antigravity and ZCode clients "
+            "can also discover those Skills even when not selected."
         )
 
     plan.changes.sort(key=lambda item: (item.target, item.kind, item.name, item.path))

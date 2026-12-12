@@ -30,6 +30,7 @@ from .state import (
     save_ledger,
     snapshot,
     state_root,
+    tree_entries,
     workspace_id,
 )
 
@@ -199,6 +200,9 @@ def _mutate(operation, item: Undo, plan: SyncPlan, attempted: list[Undo]) -> Non
 
 
 def _verify_inputs(plan: SyncPlan) -> None:
+    for directory, entries in plan.trees.items():
+        if tree_entries(directory) != entries:
+            raise ApplyError("Skill directory changed after planning, re-plan")
     for path, expected in plan.observations.items():
         if snapshot(path) != expected:
             raise ApplyError(f"input changed after planning: {path.name}; re-plan")
@@ -214,7 +218,7 @@ def apply_plan(plan: SyncPlan) -> Path:
             verified = plan.refresh(True)
             if verified.conflicts:
                 raise VerificationConflict(verified)
-            if verified.observations != plan.observations:
+            if verified.observations != plan.observations or verified.trees != plan.trees:
                 raise ApplyError("source, target or ledger changed after planning; re-plan")
             approved = {c.path for c in plan.changes}
             if any(c.path not in approved for c in verified.changes):
@@ -338,7 +342,8 @@ def _commit(plan: SyncPlan) -> Path:
         ledger["schema_version"] = STATE_SCHEMA
         ledger["platform"] = plan.platform
         for target, group in plan.applies.items():
-            ledger["targets"][target] = group.ledger
+            if group.ledger:
+                ledger["targets"][target] = group.ledger
         if snapshot(ledger_path) != previous.before:
             raise ApplyError("ledger changed after planning")
         for item in attempted:

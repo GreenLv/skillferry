@@ -34,6 +34,8 @@ def reconcile_services(ctx, target, servers, next_state, table: MutableMapping, 
                 not isinstance(plain.get("command"), str)
                 or plain.get("type", "stdio") != "stdio"
                 or "url" in plain
+                or "serverUrl" in plain
+                or "httpUrl" in plain
                 or not isinstance(args, list)
                 or not all(isinstance(arg, str) for arg in args)
                 or not isinstance(env, dict)

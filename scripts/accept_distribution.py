@@ -115,7 +115,9 @@ def exercise(artifact: Path, info: dict, directory: Path) -> list[str]:
 
     require(run("--version").strip() == info["version"], "installed CLI version")
     run("init", ws)
-    require(not sync("apply", "--yes")["conflicts"], "fresh apply")
+    fresh = sync("apply", "--yes")
+    original_targets = ["codex", "claude", "dsh"]
+    require(not fresh["conflicts"] and fresh["targets"] == original_targets, "fresh apply")
     require(not sync("apply", "--yes")["applied"], "repeat apply")
     shutil.copytree(ROOT / "examples/starter-workspace", ws, dirs_exist_ok=True)
     # Keep the same rules source and verify non-ASCII content and CRLF bytes.
@@ -130,10 +132,53 @@ def exercise(artifact: Path, info: dict, directory: Path) -> list[str]:
         require("everything" in (home / rel).read_text(encoding="utf-8"), "missing MCP declaration")
     for rel in (".codex/AGENTS.md", ".claude/CLAUDE.md", ".dsh/AGENTS.md"):
         require("✓".encode() in (home / rel).read_bytes(), "lost Unicode instructions")
+    more = ["antigravity", "zcode"]
+    clients = original_targets + more
+    all_args = [item for name in clients for item in ("--target", name)]
+    new_args = [item for name in more for item in ("--target", name)]
+    ag, zcode = home / ".gemini/config", home / ".zcode"
+    require(not ag.parent.exists() and not zcode.exists(), "unexpected opt-in")
+    skill = "release-checklist"
+    opts = ("--skill", skill)
+    borrowed = sync("apply", "--yes", *new_args, *opts)
+    require(not borrowed["applied"] and not borrowed["ledger_changed"], "unexpected ownership")
+    for name in more:
+        require(borrowed["routes"][name][skill]["directory"] == "shared", "shared discovery")
+    for config in (ag / "mcp_config.json", zcode / "cli/config.json"):
+        config.parent.mkdir(parents=True)
+        config.write_text('{"keep": true}', encoding="utf-8")
+    result = sync("apply", "--yes", *all_args)
+    require(result["applied"] and result["targets"] == clients, "five-target install")
+    for client in (ag, zcode):
+        require("✓".encode() in (client / "AGENTS.md").read_bytes(), "lost Unicode rules")
+        require(not (client / "skills").exists(), "unneeded private copy")
+    manifest = ag / "skills.json"
+    require(not manifest.exists(), "unexpected Skill reference")
+    first = json.loads((ag / "mcp_config.json").read_bytes())
+    second = json.loads((zcode / "cli/config.json").read_bytes())
+    require(first["keep"] and second["keep"], "unrelated setting lost")
+    for servers in (first["mcpServers"], second["mcp"]["servers"]):
+        require(servers["everything"]["command"] == "npx", "missing stdio server")
+    require(not sync("doctor", "--strict", *all_args)["changes"], "five-target doctor")
+    require(not sync("apply", "--yes", *all_args)["applied"], "unexpected five-target writes")
+    local = ws / "workspace.local.toml"
+    local.write_text(
+        '[skills]\nantigravity_mode="reference"\nzcode_mode="copy"\n', encoding="utf-8"
+    )
+    sync("apply", "--yes", *new_args, *opts)
+    entries = json.loads(manifest.read_bytes())["entries"]
+    source = (ws / "skills" / skill).resolve()
+    require(entries == [{"path": str(source)}], "wrong reference scope")
+    require((zcode / "skills" / skill / "SKILL.md").is_file(), "ZCode copy missing")
+    local.write_text('[skills]\nantigravity_mode="copy"\n', encoding="utf-8")
+    sync("apply", "--yes", *new_args, *opts)
+    require(not json.loads(manifest.read_bytes())["entries"], "stale reference")
+    private = ag / "skills" / skill / "SKILL.md"
+    require(private.read_bytes() == (source / "SKILL.md").read_bytes(), "wrong copy")
+    require(not sync("apply", "--yes", *new_args, *opts)["applied"], "mode switch drift")
     (ws / "workspace.local.toml").write_text(
         '[skills.routes.release-checklist]\ntargets=["dsh"]\n', encoding="utf-8"
     )
-    opts = ("--skill", "release-checklist")
     sync("apply", "--yes", *opts)
     live = home / ".agents/skills/release-checklist/SKILL.md"
     require(
@@ -161,6 +206,11 @@ def exercise(artifact: Path, info: dict, directory: Path) -> list[str]:
         "source-identity",
         "repeat-apply",
         "three-targets",
+        "default-scope",
+        "five-targets",
+        "borrowed-skill",
+        "native-json",
+        "reference-switch",
         "unicode",
         "shared-skill",
         "conflict-preservation",

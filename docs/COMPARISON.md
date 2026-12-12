@@ -44,6 +44,7 @@ rather than "supports N agents".
 
 **We can write (evidence anchors):**
 
+- Recent Antigravity and ZCode clients also discover shared Skills. See the [adapter matrix](AGENT_MATRIX.md) for version limits, duplicate names and client checks.
 - Codex and DSH both natively discover `~/.agents/skills/` — exercised in the
   author's macOS and Windows acceptance records
   ([macOS](acceptance/macos-native.md), [Windows](acceptance/windows-native.md)).

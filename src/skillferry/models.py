@@ -12,11 +12,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from .targets import SUPPORTED_TARGETS as SUPPORTED_TARGETS
+
 Action = Literal["create", "update", "delete", "adopt"]
 Grade = Literal["native", "translated", "degraded", "manual", "unsupported"]
 Kind = Literal["skill", "rules", "mcp", "extension"]
 
-SUPPORTED_TARGETS = ("codex", "claude", "dsh")
 SUPPORTED_PLATFORMS = ("macos", "windows", "linux")
 
 
@@ -87,6 +88,7 @@ class SyncPlan:
     platform: str
     targets: tuple[str, ...]
     homes: dict[str, Path]
+    dsh_profile: str = "web"
     changes: list[Change] = field(default_factory=list)
     conflicts: list[Conflict] = field(default_factory=list)
     grades: list[GradeReport] = field(default_factory=list)
@@ -98,6 +100,7 @@ class SyncPlan:
     provenance: dict[str, dict] = field(default_factory=dict)
     pending: list[str] = field(default_factory=list)
     commands: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+    trees: dict[Path, tuple[str, ...]] = field(default_factory=dict, repr=False)
     observations: dict[Path, tuple | None] = field(default_factory=dict, repr=False)
     refresh: Callable[[bool], SyncPlan] | None = field(default=None, repr=False, compare=False)
     resolving: bool = field(default=False, repr=False)
@@ -106,6 +109,13 @@ class SyncPlan:
         from .state import snapshot
 
         self.observations.setdefault(path, snapshot(path))
+
+    def observe_tree(self, root: Path) -> tuple[str, ...]:
+        from .state import tree_entries
+
+        if root not in self.trees:
+            self.trees[root] = tree_entries(root)
+        return self.trees[root]
 
     def public_dict(self) -> dict[str, Any]:
         """JSON-safe plan summary; never contains resolved secret values."""

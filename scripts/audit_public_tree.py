@@ -103,6 +103,13 @@ def main() -> int:
 
     for path in iter_files(root):
         relative = path.relative_to(root)
+        if {p.casefold() for p in relative.parts[:-1]} & {
+            ".agents",
+            ".gemini",
+            ".antigravity",
+            ".zcode",
+        }:
+            findings.append(f"{relative}: forbidden runtime directory")
         if linked(path) or not path.is_file():
             findings.append(f"{relative}: links and irregular files are forbidden")
             continue

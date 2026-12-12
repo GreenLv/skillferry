@@ -5,16 +5,16 @@
 [![PyPI](https://img.shields.io/pypi/v/skillferry)](https://pypi.org/project/skillferry/)
 [![License](https://img.shields.io/github/license/GreenLv/skillferry)](LICENSE)
 
-[English](README.md) · [从 0.1.0 升级](docs/zh-CN/UPGRADE.md) · [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) · [从 0.2.0 升级](docs/zh-CN/UPGRADE_0.3.0.md) · [更新日志](CHANGELOG.zh-CN.md)
 
-在一个工作区维护 Codex、Claude Code 和 DeepSeek Harness（DSH）的 Skill、全局指令和模型上下文协议（MCP）服务模板。0.2.0 支持单独预览并更新一个 Skill 及其依赖，其他 Skill、规则和服务保持不变。
+用一个工作区维护 Codex、Claude Code、DeepSeek Harness（DSH）、Antigravity 和 ZCode Agent 的 Skill、全局指令及模型上下文协议（MCP）服务模板。0.3.0 新增的 Antigravity 和 ZCode 适配器能直接复用共享目录里内容一致的 Skill，省去重复复制。
 
 ## 先试用一个 Skill
 
-需要 Python 3.11 或更高版本。下面以给 Codex 安装一个写作检查工具为例。Codex 与 DSH 共用 Skill 目录，所以 DSH 也可能发现它。
+需要 Python 3.11 或更高版本。下面以给 Codex 安装一个写作检查工具为例。skillferry 会把 Skill 放在 `~/.agents/skills/`。即使只选 Codex，DSH、新版 Antigravity 和 ZCode 也可能发现它。
 
 ```sh
-pipx install skillferry==0.2.0
+pipx install skillferry==0.3.0
 skillferry --version
 skillferry init my-workspace
 cd my-workspace
@@ -44,13 +44,31 @@ skillferry doctor --target codex --skill check-draft
 
 ## 选择同步范围
 
-省略 `--skill` 时会同时处理全局规则、MCP 服务及扩展安装说明。省略 `--target` 时会检查三个客户端。两个选项都可以重复指定。长期有效的选择可写入 `workspace.toml`。
+预览、应用和检查时保持同一组参数。每个 `--target` 选择一个客户端，每个 `--skill` 选择一个 Skill 及其依赖。省略 `--skill` 时，命令还会处理其余符合条件的 Skill、全局规则、MCP 服务和扩展安装说明。
+
+完成上例后，试着让两个新客户端复用 Codex 已安装的 Skill。
+
+```sh
+skillferry plan --target antigravity --target zcode --skill check-draft
+```
+
+在干净环境中，预览应显示 `shared`，没有待写入的文件。[Antigravity 桌面版从 2.36.0、CLI 从 1.5.16 开始](https://antigravity.google/docs/changelog/)支持用户级共享目录。若 `~/.gemini` 下有同名 Skill，Antigravity 优先使用那一份。[ZCode Agent](https://zcode.z.ai/cn/docs/skill) 可能同时列出两个版本，请在客户端中核对实际使用的那一份。
+
+- **选择客户端。** 命令行指定的 `--target` 优先。省略时读取 `workspace.toml` 顶部的 `sync_targets`。未配置时仍只处理 Codex、Claude Code 和 DSH。如果希望以后默认处理五个客户端，在第一个配置段之前加上这一行。
+
+```toml
+sync_targets = ["codex", "claude", "dsh", "antigravity", "zcode"]
+```
+
+- **选择允许分发的 Skill。** 旧工作区可能只允许分发给原来的三个客户端。请按优先级依次检查单个 Skill 的路由、文件头和 `skills.default_targets`。以下配置允许五个客户端使用这个 Skill。只调整路由不会扩大命令的执行范围。
 
 ```toml
 [skills.routes.check-draft]
-targets = ["codex", "claude"]
+targets = ["codex", "claude", "dsh", "antigravity", "zcode"]
 paused = false
 ```
+
+默认的 `auto` 模式保留已有的专属副本。首次安装时，若没有共享 Skill，会写入客户端专属目录。共享版本不一致时会报告冲突。旧版 Antigravity 可在 `[skills]` 中指定 `antigravity_mode = "copy"`。其他选项见[适配器能力矩阵](docs/zh-CN/AGENT_MATRIX.md)，其中实时引用模式会让 Antigravity 直接看到后续源码改动。
 
 如果工作区已经提供 `citation-tools`，可以加上 `requires = ["citation-tools"]` 声明依赖。设置 `paused = true` 可以撤下受管副本并保留源码。仍有其他 Skill 依赖它时，先解除依赖。要锁定版本，运行 `skillferry digest check-draft`，在同一个配置段写入 `version` 和 `sha256`。配置优先级、依赖检查、版本锁定和冲突处理见[可移植性契约](docs/zh-CN/PORTABILITY_CONTRACT.md)。
 
@@ -74,12 +92,12 @@ skillferry export shareable-copy --workspace draft-workspace
 
 ## 支持的文件
 
-| 资产 | Codex | Claude Code | DSH |
-| --- | --- | --- | --- |
-| Skill | 原生 | 原生 | 原生 |
-| 带标记的全局规则 | 原生 | 转换 | 原生 |
-| 通过标准输入输出通信的 MCP 服务 | 原生，含秘密引用时转换 | 转换 | 转换 |
-| HTTP/SSE 服务和扩展 | 手动 | 手动 | 手动 |
+| 资产 | Codex | Claude Code | DSH | Antigravity | ZCode Agent |
+| --- | --- | --- | --- | --- | --- |
+| Skill | 原生 | 原生 | 原生 | 原生，实时引用时转换 | 原生 |
+| 带标记的全局规则 | 原生 | 转换 | 原生 | 原生 | 原生 |
+| 通过标准输入输出通信的 MCP 服务 | 原生，含秘密引用时转换 | 转换 | 转换 | 转换 | 转换 |
+| HTTP/SSE 服务和扩展 | 手动 | 手动 | 手动 | 手动 | 手动 |
 
 等级说明文件格式、转换方式及限制。[适配器能力矩阵](docs/zh-CN/AGENT_MATRIX.md)列出了具体路径和证据。同步范围不包括账号、会话、记忆、缓存或插件安装。
 

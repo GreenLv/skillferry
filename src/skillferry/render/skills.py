@@ -13,6 +13,8 @@ from ..routing import Selection
 from ..state import file_record
 from ..workspace import SKILL_NAME_RE, WorkspaceError, _safe_relative
 from . import RenderContext
+from .discovery import select_copies, shared_updates
+from .references import plan_references
 
 
 @dataclass
@@ -36,12 +38,29 @@ def plan_skills(
     contexts: list[tuple[RenderContext, Selection]],
     retained: dict[Path, list[dict]],
 ) -> None:
+    owners = [pair for pair in contexts if pair[0].target not in ("antigravity", "zcode")]
+    _plan_copies(owners, retained)
+    updates = shared_updates(owners)
+    borrowers = []
+    for ctx, selection in contexts:
+        if ctx.target in ("antigravity", "zcode"):
+            borrowers.append((ctx, select_copies(ctx, selection, updates)))
+    _plan_copies(borrowers, retained)
+    for ctx, selection in contexts:
+        if ctx.target == "antigravity":
+            plan_references(ctx, selection)
+
+
+def _plan_copies(contexts, retained) -> None:
     claims: dict[Path, list[Claim]] = defaultdict(list)
     for ctx, selection in contexts:
         directory = ctx.adapter.skill_dir(ctx.env)
         previous = ctx.previous.get("skills", {})
         records = deepcopy(previous)
-        ctx.next_ledger["skills"] = records
+        # An entirely borrowed selection grants no ownership. Clear old records
+        # on removal, but never create a claim just for discovering a Skill.
+        if previous or selection.ordered or "skills" in ctx.legacy:
+            ctx.next_ledger["skills"] = records
         for name in selection.ordered:
             skill = ctx.skills[name]
             if directory is None:

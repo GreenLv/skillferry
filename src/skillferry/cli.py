@@ -16,7 +16,6 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__
-from .adapters.base import resolve_target_env
 from .diagnostics import diagnose
 from .importers.base import empty_manifests, workspace_manifest_text
 from .importers.claude import import_claude
@@ -27,6 +26,7 @@ from .paths import is_linklike
 from .planner import build_plan, detect_platform
 from .routing import DependencyError, skill_digest
 from .state import load_ledger
+from .targets import SUPPORTED_TARGETS, TARGETS
 from .transfer import export_workspace
 from .workspace import WorkspaceError, load_skills, load_workspace
 
@@ -44,7 +44,12 @@ def _workspace_argument(parser: argparse.ArgumentParser) -> None:
 def _sync_arguments(parser: argparse.ArgumentParser) -> None:
     _workspace_argument(parser)
     parser.add_argument("--platform", choices=("auto", "macos", "windows", "linux"), default="auto")
-    parser.add_argument("--target", action="append", choices=("codex", "claude", "dsh"))
+    parser.add_argument(
+        "--target",
+        action="append",
+        choices=SUPPORTED_TARGETS,
+        help="repeat to override sync_targets or the default clients (codex, claude, dsh)",
+    )
     parser.add_argument(
         "--skill", action="append", help="sync only this Skill and its dependencies (repeatable)"
     )
@@ -52,6 +57,10 @@ def _sync_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--codex-home", type=Path, help="override CODEX_HOME")
     parser.add_argument("--claude-home", type=Path, help="override the Claude home")
     parser.add_argument("--dsh-home", type=Path, help="override $DSH_HOME")
+    parser.add_argument(
+        "--antigravity-home", type=Path, help="override the Antigravity config root"
+    )
+    parser.add_argument("--zcode-home", type=Path, help="override the ZCode root")
     parser.add_argument("--dsh-profile", help="DSH profile name (default: web)")
     parser.add_argument("--json", action="store_true", dest="as_json")
 
@@ -84,7 +93,7 @@ def _parser(*, json_errors: bool = False) -> argparse.ArgumentParser:
     digest = subparsers.add_parser("digest", help="print a Skill content SHA-256")
     _workspace_argument(digest)
     digest.add_argument("name")
-    digest.add_argument("--target", choices=("codex", "claude", "dsh"), default="codex")
+    digest.add_argument("--target", choices=SUPPORTED_TARGETS, default="codex")
     digest.add_argument("--platform", default="auto")
     digest.add_argument("--json", action="store_true", dest="as_json")
 
@@ -224,6 +233,8 @@ def _build_from_args(args, *, resolutions: dict[str, str] | None = None):
         claude_home=str(args.claude_home) if args.claude_home else None,
         dsh_home=str(args.dsh_home) if args.dsh_home else None,
         dsh_profile=args.dsh_profile,
+        antigravity_home=str(args.antigravity_home) if args.antigravity_home else None,
+        zcode_home=str(args.zcode_home) if args.zcode_home else None,
         resolutions=resolutions,
         skill_names=tuple(args.skill or []),
     )
@@ -303,17 +314,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_CONFLICT if plan.conflicts else 0
 
         if args.command == "doctor":
-            env = resolve_target_env(
-                platform=plan.platform,
-                home=str(args.home) if args.home else None,
-                codex_home=str(args.codex_home) if args.codex_home else None,
-                claude_home=str(args.claude_home) if args.claude_home else None,
-                dsh_home=str(args.dsh_home) if args.dsh_home else None,
-                dsh_profile=args.dsh_profile,
-            )
             diagnostics = diagnose(plan, args.load_evidence)
             binaries = {
-                name: {"available": info["client_available"], "path": shutil.which(name)}
+                name: {
+                    "available": info["client_available"],
+                    "path": shutil.which(TARGETS[name].command),
+                }
                 for name, info in diagnostics.items()
             }
             _print_plan(
@@ -321,7 +327,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 as_json=args.as_json,
                 extra={
                     "binaries": binaries,
-                    "env": {"dsh_profile": env.dsh_profile},
+                    "env": {"dsh_profile": plan.dsh_profile},
                     "diagnostics": diagnostics,
                 },
             )

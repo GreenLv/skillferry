@@ -24,7 +24,7 @@ def load(ws: Path, target: str = "codex", platform: str = "macos", **extra):
 def test_valid_starter_workspace(tmp_path):
     ws = make_workspace(tmp_path)
     lines = validate_workspace(ws)
-    assert len(lines) == 3
+    assert len(lines) == 5
     for line in lines:
         assert "2 skill(s)" in line and "1 MCP server(s)" in line
 
@@ -134,7 +134,7 @@ def test_skill_frontmatter_and_targets(tmp_path):
     ws = make_workspace(tmp_path)
     skills = load_skills(load(ws))
     assert set(skills) == {"setup-skillferry", "release-checklist"}
-    assert skills["release-checklist"].targets == ("codex", "claude", "dsh")
+    assert skills["release-checklist"].targets == ("codex", "claude", "dsh", "antigravity", "zcode")
     assert skills["release-checklist"].version == "0.1.0"
 
 
