@@ -30,16 +30,17 @@ def check_backup(directory: Path) -> None:
     if os.name != "nt":
         require(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in backups), "backup mode")
         return
-    # Confirm each backup actually grants access only to the implementing account.
+    # Use the .NET Framework ACL reader bundled with Windows PowerShell.
+    # Module search paths inherited from another shell can shadow Get-Acl.
     script = """
     $ErrorActionPreference = 'Stop'
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-    $root = Get-Item -LiteralPath $env:CHECK_BACKUP
-    if (!(Get-Acl -LiteralPath $root.FullName).AreAccessRulesProtected) {exit 4}
-    $items = @(Get-ChildItem -LiteralPath $env:CHECK_BACKUP -Force -Recurse)
+    $root = [System.IO.DirectoryInfo]::new($env:CHECK_BACKUP)
+    if (!$root.GetAccessControl().AreAccessRulesProtected) {exit 4}
+    $items = $root.GetFileSystemInfos('*', [System.IO.SearchOption]::AllDirectories)
     if (!$items.Count) {exit 1}
     foreach ($file in (@($root) + $items)) {
-        $acl = Get-Acl -LiteralPath $file.FullName
+        $acl = $file.GetAccessControl()
         $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
         if (!$rules.Count) {exit 2}
         foreach ($rule in $rules) {
