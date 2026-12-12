@@ -4,7 +4,7 @@ Use GitHub Releases or PyPI to install the CLI. The directories below list the p
 
 ## CLI
 
-On 2026-12-12 the wheel and source distribution for 0.2.0 were downloaded from both channels. Each matched the corresponding file from CI. See the [acceptance record](acceptance/release-0.2.0.md) for checksums, install results and upgrade tests.
+On 2026-12-12 the wheel and source distribution for 0.3.0 were downloaded from both channels. Each matched the corresponding file from CI. See the [acceptance record](acceptance/release-0.3.0.md) for checksums, install results and upgrade tests.
 
 | Channel | Public entry | What it distributes |
 | --- | --- | --- |
